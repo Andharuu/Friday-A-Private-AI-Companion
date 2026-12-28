@@ -1,0 +1,77 @@
+{
+  "assistant_name": "Friday",
+  "user_name": "Your Name",
+  "voice": "en-GB-SoniaNeural",
+  "latitude": "-7.2575",
+  "longitude": "112.7521",
+  "wake_word": true,
+  "follow_up": false,
+  "verify_wake": false,
+  "whisper_model": "small.en",
+  "project_folder": "",
+  "start_coding": [
+    "code",
+    "spotify"
+  ],
+  "apps": {
+    "spotify": {
+      "path": "https://open.spotify.com",
+      "args": ""
+    },
+    "code": {
+      "path": "code",
+      "args": ""
+    },
+    "youtube": {
+      "path": "https://www.youtube.com",
+      "args": ""
+    },
+    "github": {
+      "path": "https://github.com",
+      "args": ""
+    }
+  },
+  "folders": {
+    "college": "D:/College",
+    "semester": "D:/College/Semester {n}",
+    "khs": "D:/College/KHS",
+    "drive c": "C:/",
+    "drive d": "D:/"
+  },
+  "hotkeys": {
+    "ctrl+alt+1": "folder:semester:1",
+    "ctrl+alt+k": "folder:college",
+    "ctrl+alt+d": "folder:drive d"
+  },
+  "alerts": "true",
+  "modes": {
+    "study": {
+      "open": [
+        "folder:semester:3",
+        "open:spotify"
+      ],
+      "focus": 25
+    },
+    "coding": {
+      "open": [
+        "open:code",
+        "open:spotify"
+      ],
+      "focus": 25
+    }
+  },
+  "schedule": {
+    "monday": [
+      {
+        "time": "08:00",
+        "name": "Example Class",
+        "room": "A101"
+      }
+    ],
+    "tuesday": [],
+    "wednesday": [],
+    "thursday": [],
+    "friday": [],
+    "saturday": []
+  }
+}

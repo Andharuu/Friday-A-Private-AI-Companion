@@ -1,0 +1,12 @@
+# Data pribadi dan file sementara
+config.json
+tugas.txt
+catatan.txt
+friday.log
+friday_stats.csv
+friday_cmd.txt
+friday_art.bin
+voice/
+__pycache__/
+*.zip
+*.bak

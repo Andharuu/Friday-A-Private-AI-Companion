@@ -1,0 +1,80 @@
+using System;
+using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+// Kotak ketik (Ctrl+Alt+Enter, bisa diganti lewat "type_key"): satu baris di tengah layar. Enter kirim, Esc tutup, panah atas ulangi
+public partial class ClipboardOverlay
+{
+    [DllImport("user32.dll", EntryPoint = "SetForegroundWindow")] static extern bool BringForward(IntPtr window);
+
+    [DllImport("user32.dll", EntryPoint = "GetForegroundWindow")] static extern IntPtr FrontWindow();
+    [DllImport("user32.dll", EntryPoint = "GetWindowThreadProcessId")] static extern uint ThreadOf(IntPtr window, IntPtr id);
+    [DllImport("user32.dll", EntryPoint = "AttachThreadInput")] static extern bool ShareInput(uint from, uint to, bool attach);
+    [DllImport("kernel32.dll", EntryPoint = "GetCurrentThreadId")] static extern uint ThisThread();
+
+    static int TypeKey
+    {
+        get
+        {
+            // Bawaan Enter (0x0D); "type_key": "J" untuk memakai huruf lain
+            string key = Setting("type_key", "").Trim().ToUpperInvariant();
+            return key.Length == 1 ? key[0] : 0x0D;
+        }
+    }
+
+    // Windows sering menolak aplikasi latar mengambil fokus: pinjam antrean input jendela depan
+    void TakeFocus(Form box)
+    {
+        uint front = ThreadOf(FrontWindow(), IntPtr.Zero), mine = ThisThread();
+        bool shared = front != mine && ShareInput(mine, front, true);
+        BringForward(box.Handle);
+        box.Activate();
+        if (shared) ShareInput(mine, front, false);
+    }
+
+    Form typeBox;
+    string lastTyped = "";
+
+    void ShowTypeBox()
+    {
+        if (typeBox != null) { typeBox.Close(); return; }
+
+        TypeWindow box = new TypeWindow(scale, (chatting ? "Mode bicara" : ASSISTANT_NAME) +
+                                               "   \u00B7   Enter send   \u00B7   Esc close");
+        box.Last = lastTyped;
+        box.Submitted += SubmitTyped;
+        box.CanAttach = () => chatting;
+        box.FormClosed += (s, e) => { typeBox = null; box.Dispose(); };
+
+        typeBox = box;
+        box.Open();
+        TakeFocus(box);
+        Later(150, () =>
+        {
+            if (typeBox != box) return;
+            TakeFocus(box);
+            Log("kotak ketik dibuka, fokus=" + (FrontWindow() == box.Handle));
+        });
+    }
+
+    // Teks diproses Python dengan aturan yang sama seperti suara
+    void SubmitTyped(string text, string[] files)
+    {
+        lastTyped = text;
+        if (!earsReady || ears == null || ears.HasExited)
+        {
+            DisplayMessage("Ears not ready", Color.FromArgb(255, 159, 10));
+            return;
+        }
+        string folder = Path.GetDirectoryName(voiceDir);
+        try
+        {
+            if (files.Length > 0) File.WriteAllLines(Path.Combine(folder, "friday_files.txt"), files);
+            File.WriteAllText(Path.Combine(folder, "friday_type.txt"), text);
+        }
+        catch (IOException e) { Log("ketik: " + e.Message); return; }
+        pttSignal.Set();
+    }
+}
