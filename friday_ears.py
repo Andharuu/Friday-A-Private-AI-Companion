@@ -502,6 +502,7 @@ def take_typed():
 
 
 STOP = os.path.join(HERE, "friday_stop.flag")
+TYPING = os.path.join(HERE, "friday_typing.flag")    # ada = mode ketik, mikrofon diabaikan
 
 
 def drain(audio):
@@ -511,7 +512,7 @@ def drain(audio):
 
 def main():
     # Buang sisa sesi lama; log dipotong kalau sudah besar
-    for name, limit in (("friday_chat.flag", 0), ("friday_type.txt", 0), ("friday_files.txt", 0), ("friday_stop.flag", 0), ("friday.log", 1000000)):
+    for name, limit in (("friday_chat.flag", 0), ("friday_type.txt", 0), ("friday_files.txt", 0), ("friday_stop.flag", 0), ("friday_typing.flag", 0), ("friday.log", 1000000)):
         path = os.path.join(HERE, name)
         if os.path.exists(path) and os.path.getsize(path) > limit:
             os.remove(path)
@@ -601,11 +602,15 @@ def main():
             typed = take_typed()
             if typed:
                 return typed
+            if os.path.exists(TYPING):
+                chat_beat()
+                time.sleep(0.3)
+                return ""
             overlay.listening()
             time.sleep(0.25)
             drain(audio)
             sound = record(audio, np, noise_floor(), longest=150, pause=12,
-                           stop=lambda: os.path.exists(TYPED) or os.path.exists(STOP))
+                           stop=lambda: any(map(os.path.exists, (TYPED, STOP, TYPING))))
             chat_beat()
             typed = take_typed()
             if typed:
@@ -627,6 +632,70 @@ def main():
             if not text:
                 overlay.send("idle")
             return text
+
+        def heard_name(data):
+            """True kalau potongan suara ini melengkapi panggilan nama."""
+            nonlocal hits
+            if wake.AcceptWaveform(data):
+                heard = json.loads(wake.Result()).get("text", "")
+                called = NAME in heard
+                hits = 0
+            else:
+                heard = json.loads(wake.PartialResult()).get("partial", "")
+                hits = hits + 1 if NAME in heard else 0
+                called = hits >= 3
+            if called and VERIFY_WAKE:
+                # Vosk gampang salah tebak, jadi minta Whisper memastikan
+                for _ in range(3):          # tunggu ujung katanya
+                    recent.append(audio.get(timeout=2))
+                clip = np.frombuffer(b"".join(recent), dtype=np.int16)
+                segments, _ = whisper.transcribe(
+                    clip.astype(np.float32) / 32768.0, language="en", beam_size=1,
+                    vad_filter=True, condition_on_previous_text=False)
+                check = " ".join(s.text for s in segments).strip()
+                called = said_name(check)
+                log("wake '%s' cek '%s' -> %s" % (heard, check, called))
+                if not called:
+                    hits = 0
+                    recent.clear()
+                    wake.Reset()
+            elif called:
+                log("wake '%s'" % heard)
+            return called
+
+        def standby():
+            """Jendela obrolan disembunyikan sampai nama dipanggil, Ctrl+Alt+Space, atau ada ketikan."""
+            nonlocal hits
+            overlay.send("standby")
+            time.sleep(0.3)
+            overlay.ptt()               # buang sinyal lama
+            drain(audio)
+            recent.clear()
+            wake.Reset()
+            hits = 0
+            voiced = False
+            while True:
+                chat_beat()             # Ctrl+Alt+X tetap keluar
+                if not overlay.alive():
+                    raise StopChat()
+                if os.path.exists(TYPED):
+                    break
+                if overlay.ptt():
+                    voiced = True
+                    break
+                data = audio.get(timeout=5)
+                recent.append(data)
+                if overlay.busy() or os.path.exists(TYPING):     # suara sendiri / mode ketik
+                    wake.Reset()
+                    hits = 0
+                elif WAKE_WORD and heard_name(data):
+                    voiced = True
+                    break
+            wake.Reset()
+            hits = 0
+            overlay.send("resume")
+            time.sleep(0.3)
+            return voiced
 
         beat = 0.0
         while overlay is None or overlay.alive():
@@ -656,7 +725,7 @@ def main():
                     os.remove(STOP)
                 try:
                     chat(CHAT_MODEL, str(CONFIG.get("user_name") or "kamu"), say, hear, chat_beat, log, show,
-                         take_attached, CONFIG.get("vision_model") or "gemma3:4b")
+                         take_attached, CONFIG.get("vision_model") or "gemma3:4b", standby)
                 except StopChat:        # ditekan saat kalimat penutup
                     pass
                 chat_ears.clear()
@@ -668,6 +737,12 @@ def main():
                 wake.Reset()
                 continue
 
+            if os.path.exists(TYPING):
+                wake.Reset()
+                hits = 0
+                recent.clear()
+                continue
+
             # Saat Friday sedang menjawab, jangan dengarkan namanya sendiri
             if not called and overlay and overlay.busy():
                 wake.Reset()
@@ -677,31 +752,7 @@ def main():
             levels.append(loudness(np.frombuffer(data, dtype=np.int16), np))
 
             if not called and WAKE_WORD:
-                if wake.AcceptWaveform(data):
-                    heard = json.loads(wake.Result()).get("text", "")
-                    called = NAME in heard
-                    hits = 0
-                else:
-                    heard = json.loads(wake.PartialResult()).get("partial", "")
-                    hits = hits + 1 if NAME in heard else 0
-                    called = hits >= 3
-                if called and VERIFY_WAKE:
-                    # Vosk gampang salah tebak, jadi minta Whisper memastikan
-                    for _ in range(3):          # tunggu ujung katanya
-                        recent.append(audio.get(timeout=2))
-                    clip = np.frombuffer(b"".join(recent), dtype=np.int16)
-                    segments, _ = whisper.transcribe(
-                        clip.astype(np.float32) / 32768.0, language="en", beam_size=1,
-                        vad_filter=True, condition_on_previous_text=False)
-                    check = " ".join(s.text for s in segments).strip()
-                    called = said_name(check)
-                    log("wake '%s' cek '%s' -> %s" % (heard, check, called))
-                    if not called:
-                        hits = 0
-                        recent.clear()
-                        wake.Reset()
-                elif called:
-                    log("wake '%s'" % heard)
+                called = heard_name(data)
             if not called:
                 continue
 
@@ -715,7 +766,10 @@ def main():
                 follow = follows > 0
                 log("mendengarkan..." + (" (lanjutan)" if follow else ""))
 
-                sound = record(audio, np, noise_floor())
+                sound = record(audio, np, noise_floor(), stop=lambda: os.path.exists(TYPING))
+                if os.path.exists(TYPING):      # kotak ketik dibuka di tengah rekaman
+                    overlay.send("idle")
+                    break
                 text = ""
                 if sound is not None:
                     if overlay:

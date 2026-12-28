@@ -167,7 +167,12 @@ public partial class ClipboardOverlay
         if (!chatting) return;
         if (chatWindow != null) chatWindow.Add(false, text);
         int id = ++answerId;
-        Action listen = () => { if (chatting && id == answerId && earsReady && !listening) pttSignal.Set(); };
+        Action listen = () =>
+        {
+            if (!chatting || id != answerId || !earsReady || listening) return;
+            if (System.IO.File.Exists(TypingFlag)) ChatStatus("Mode ketik, mic mati");
+            pttSignal.Set();
+        };
         if (quiet) { Later(1500, listen); return; }
         ChatStatus("Menyiapkan suara...");
         Busy(30000);

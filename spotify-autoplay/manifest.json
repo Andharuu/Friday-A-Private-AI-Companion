@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "Friday Spotify Autoplay",
+  "version": "1.0",
+  "description": "Menekan play pada lagu pertama kalau halaman dibuka oleh Friday.",
+  "content_scripts": [
+    { "matches": ["https://open.spotify.com/*"], "js": ["content.js"], "run_at": "document_start" }
+  ]
+}

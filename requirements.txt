@@ -11,3 +11,4 @@ winrt-Windows.Devices.Radios
 
 supertonic
 pypdf
+pywinauto

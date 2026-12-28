@@ -115,6 +115,7 @@ public partial class ClipboardOverlay
     // Ctrl+Alt+Space
     void Listen()
     {
+        if (File.Exists(TypingFlag)) SetTyping(false);     // kembali ke mode suara
         if (listening) return;
         if (!earsReady || ears == null || ears.HasExited)
         {
@@ -155,6 +156,9 @@ public partial class ClipboardOverlay
 
         if (off) return;
         if (message == "chatoff") { EndChat(false); return; }
+        // standby: jendela obrolan disembunyikan, isinya tetap; tinggal orb di pojok
+        if (message == "standby") { if (chatWindow != null) chatWindow.Hide(); return; }
+        if (message == "resume") { if (chatting && chatWindow != null) chatWindow.Open(); return; }
         if (message.StartsWith("you:")) { if (chatting && chatWindow != null) { chatWindow.Add(true, message.Substring(4)); ChatStatus("Berpikir..."); } return; }
         if (chatting && message == "idle") return;
         if (message.StartsWith("say:")) { SpeakReply(message.Substring(4)); return; }

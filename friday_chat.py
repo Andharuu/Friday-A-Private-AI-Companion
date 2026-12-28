@@ -9,6 +9,7 @@ import urllib.error
 import urllib.request
 
 from friday_files import identity, read_attachment, retrieve
+from friday_media import act, playing_now, started, volume_note
 
 URL = "http://127.0.0.1:11434"
 # Hanya kalimat pendek yang memang pamit, supaya "aku sudah selesai ngoding" tidak ikut keluar
@@ -17,6 +18,14 @@ EXIT = re.compile(
     r"(keluar|selesai|berhenti|stop|tutup|udahan|sudahan|sudah dulu|udah dulu|dadah|bye|good ?bye|"
     r"sampai jumpa|that s all|stop talking)"
     r"( (dari )?(mode )?(bicara|ngobrol|chat))?( (ya|deh|dulu|friday|aja))*$")
+
+
+# Kalimat pendek untuk mengecilkan chat; nama Friday tetap bisa dipanggil sesudahnya
+MINIMIZE = re.compile(
+    r"^((oke|ok|friday|tolong|coba) )*"
+    r"(minimi\w*|minimais|kecilkan|kecilin|sembunyikan|sembunyiin|diam dulu)"
+    r"( (chat|chatnya|jendela|jendelanya|box|chat box))?( (ya|deh|dulu|dong|friday|aja))*$")
+ENJOY = "Oke, selamat mendengarkan. Panggil aku kalau perlu ya."
 
 
 class StopChat(Exception):
@@ -65,6 +74,18 @@ def tidy(text):
     return " ".join(text.split())[:900]
 
 
+INTRO = re.compile(
+    r"^(?:(?:halo|hai|hi|hello|hey)\b[^.!?]*[.!?]+\s*"
+    r"|(?:(?:aku|saya) (?:adalah |ini )?friday|i am friday|i m friday|i'm friday)\b[^.!?]*[.!?]+\s*)+", re.I)
+
+
+def no_intro(reply, question):
+    """Buang sapaan/perkenalan di awal balasan, kecuali memang ditanya atau disapa."""
+    if re.search(r"\b(siapa|who are you|kenalan|namamu|halo|hai|hello|hey|hi)\b", question.lower()):
+        return reply
+    return INTRO.sub("", reply).strip() or reply
+
+
 def local_voice(cache, text, path, voice, language):
     """Suara offline Supertonic ke file wav. cache menyimpan modelnya selama mode bicara."""
     if "tts" not in cache:
@@ -77,11 +98,16 @@ def local_voice(cache, text, path, voice, language):
 
 
 def chat(model, user, say, hear, beat, log, show=lambda text: None,
-         attach=lambda: [], vision="gemma3:4b"):
-    """say(teks) membacakan dan menunggu selesai; hear() mengembalikan ucapan ('' = diam)."""
+         attach=lambda: [], vision="gemma3:4b", standby=None):
+    """say(teks) membacakan dan menunggu selesai; hear() mengembalikan ucapan ('' = diam).
+
+    standby() menyembunyikan jendela lalu menunggu dipanggil; True kalau dipanggil lewat suara."""
     system = (identity() + "\n\nLawan bicaramu %s. Selalu jawab dalam Bahasa Indonesia sehari-hari yang santai "
               "dan natural (pakai 'aku' dan 'kamu'), satu sampai tiga kalimat, tanpa daftar dan tanpa emoji. "
-              "Kalau ada lampiran, jawab berdasarkan isinya." % user)
+              "Kalau ada lampiran, jawab berdasarkan isinya. "
+              "Jangan memperkenalkan diri, menyapa ulang, atau menyebutkan kemampuanmu kecuali ditanya. "
+              "Permintaan membuka Spotify atau memutar lagu dan video ditangani program terpisah: "
+              "jangan pernah mengaku sudah membuka, memutar, atau mengubah apa pun." % user)
     history = []
     loaded = False
     try:
@@ -93,15 +119,56 @@ def chat(model, user, say, hear, beat, log, show=lambda text: None,
         loaded = True
         say("Halo %s, aku dengerin. Gimana harimu?" % user)
         last = time.monotonic()
-        while time.monotonic() - last < 180:        # 3 menit diam = selesai
+        before = playing_now()
+
+        def rest(message):
+            """Standby: obrolan tetap diingat, lanjut lagi begitu dipanggil."""
+            nonlocal last, before
+            if message:
+                say(message)
+            log("standby")
+            if standby():
+                say("Iya?")
+            log("lanjut ngobrol")
+            last = time.monotonic()
+            before = playing_now()
+
+        while True:
             beat()
+            if time.monotonic() - last >= 180:      # 3 menit diam
+                rest("Aku standby dulu ya. Panggil aja kalau perlu.")
+                continue
             text = hear()
+            now = playing_now()
+            if now and not before:      # musik/video baru dinyalakan sendiri: jangan ganggu
+                before = now
+                rest(" ".join(filter(None, [volume_note(), ENJOY])))
+                continue
+            before = now
             if not text:
                 continue
             log("obrolan: '%s'" % text)
-            if EXIT.match(" ".join(re.sub(r"[^a-z0-9 ]", " ", text.lower()).split())):
+            said = " ".join(re.sub(r"[^a-z0-9 ]", " ", text.lower()).split())
+            if EXIT.match(said):
                 break
+            if MINIMIZE.match(said):
+                rest("Oke, aku kecil dulu. Panggil aku kalau perlu ya.")
+                continue
             files = attach()
+            if not files:           # permintaan musik dikerjakan kode, bukan model
+                earlier = [m["content"] for m in history if m["role"] == "user"]
+                done = while_beating(lambda: act(text, earlier), beat)
+                if done:
+                    show(text)
+                    log("aksi: %s" % done)
+                    history.append({"role": "user", "content": text})
+                    history.append({"role": "assistant", "content": done})
+                    if started(done):
+                        rest(" ".join(filter(None, [done, volume_note(), ENJOY])))
+                        continue
+                    say(done)
+                    last = time.monotonic()
+                    continue
             content, images, names = text, [], []
             for path in files:
                 name = os.path.basename(path)
@@ -130,7 +197,7 @@ def chat(model, user, say, hear, beat, log, show=lambda text: None,
                 body.update(model=vision, keep_alive=0)
             try:
                 answer = while_beating(lambda: request("/api/chat", body), beat)
-                reply = tidy(answer["message"]["content"]) or "Maaf, bisa diulang?"
+                reply = no_intro(tidy(answer["message"]["content"]), text) or "Maaf, bisa diulang?"
             except urllib.error.HTTPError as error:
                 if not images:
                     raise
@@ -139,6 +206,9 @@ def chat(model, user, say, hear, beat, log, show=lambda text: None,
             history.append({"role": "assistant", "content": reply})
             say(reply)
             last = time.monotonic()
+            # selagi ada musik, jawab sekali lalu standby lagi (kecuali sedang bertanya balik)
+            if playing_now() and not reply.endswith("?"):
+                rest("")
         say("Oke, sampai nanti.")
     except StopChat:
         log("obrolan diputus lewat tombol")

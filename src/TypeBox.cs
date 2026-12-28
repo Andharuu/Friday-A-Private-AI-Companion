@@ -42,11 +42,15 @@ public partial class ClipboardOverlay
         if (typeBox != null) { typeBox.Close(); return; }
 
         TypeWindow box = new TypeWindow(scale, (chatting ? "Mode bicara" : ASSISTANT_NAME) +
-                                               "   \u00B7   Enter send   \u00B7   Esc close");
+                                               "   \u00B7   Enter send   \u00B7   Ctrl+Alt+Space suara");
         box.Last = lastTyped;
-        box.Submitted += SubmitTyped;
+        // mode ketik: selama penanda ini ada, telinga tidak mendengarkan sama sekali
+        bool wasTyping = File.Exists(TypingFlag), sent = false;
+        SetTyping(true);
+        box.Submitted += (text, files) => { sent = true; SubmitTyped(text, files); };
         box.CanAttach = () => chatting;
-        box.FormClosed += (s, e) => { typeBox = null; box.Dispose(); };
+        // ditutup tanpa mengirim apa-apa dan sebelumnya mode suara: kembali mendengarkan
+        box.FormClosed += (s, e) => { typeBox = null; box.Dispose(); if (!sent && !wasTyping) SetTyping(false); };
 
         typeBox = box;
         box.Open();
@@ -57,6 +61,19 @@ public partial class ClipboardOverlay
             TakeFocus(box);
             Log("kotak ketik dibuka, fokus=" + (FrontWindow() == box.Handle));
         });
+    }
+
+    string TypingFlag { get { return Path.Combine(Path.GetDirectoryName(voiceDir), "friday_typing.flag"); } }
+
+    void SetTyping(bool on)
+    {
+        try
+        {
+            if (on) File.WriteAllText(TypingFlag, "1");
+            else File.Delete(TypingFlag);
+        }
+        catch (IOException e) { Log("mode ketik: " + e.Message); }
+        if (chatting) ChatStatus(on ? "Mode ketik, mic mati" : "");
     }
 
     // Teks diproses Python dengan aturan yang sama seperti suara
