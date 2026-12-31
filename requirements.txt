@@ -1,6 +1,7 @@
 faster-whisper
 vosk
 sounddevice
+numpy
 edge-tts
 winrt-runtime
 winrt-Windows.Foundation

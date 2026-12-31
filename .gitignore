@@ -1,12 +1,21 @@
-# Data pribadi dan file sementara
+# Personal data and temporary files
 config.json
 tugas.txt
 catatan.txt
 friday.log
 friday_stats.csv
 friday_cmd.txt
+friday_cmd.txt.tmp
 friday_art.bin
+friday_alive
+friday_type.txt
+friday_files.txt
+*.flag
 voice/
+memory/
 __pycache__/
+.pytest_cache/
 *.zip
 *.bak
+*.wav
+hasil_uji.md

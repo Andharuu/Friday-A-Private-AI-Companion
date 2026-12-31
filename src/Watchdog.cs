@@ -67,7 +67,11 @@ public partial class ClipboardOverlay
         bool dead = ears == null || ears.HasExited;
         if (!dead)
         {
-            if (!earsReady) return;                             // masih memuat model
+            if (!earsReady)                                     // masih memuat model
+            {
+                if ((now - earsStarted).TotalMinutes > 4) RestartEars("tidak pernah siap");
+                return;
+            }
             string beat = Path.Combine(Path.GetDirectoryName(voiceDir), "friday_alive");
             DateTime last = File.Exists(beat) ? File.GetLastWriteTimeUtc(beat) : earsStarted;
             if ((now - last).TotalSeconds > 90) RestartEars("tidak merespons");

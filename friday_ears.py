@@ -15,7 +15,7 @@ import time
 from collections import deque
 from datetime import date, datetime, timedelta, timezone
 
-from friday_chat import StopChat, chat, local_voice, while_beating
+from friday_chat import MicStopped, StopChat, chat, local_voice, while_beating
 
 WAKE_WORD = True            # False = hanya Ctrl+Alt+Space
 VERIFY_WAKE = False         # True = cek ulang pakai Whisper (lebih jarang salah, lebih susah dipanggil)
@@ -37,7 +37,7 @@ NAME = str(CONFIG.get("assistant_name") or "Friday").lower().strip()
 WAKE_WORD = CONFIG.get("wake_word", WAKE_WORD)
 FOLLOW_UP = CONFIG.get("follow_up", FOLLOW_UP)
 # Cek ulang nama pakai Whisper; matikan dengan "strict_wake": false
-VERIFY_WAKE = CONFIG.get("strict_wake", True) or CONFIG.get("verify_wake", VERIFY_WAKE)
+VERIFY_WAKE = CONFIG.get("verify_wake", CONFIG.get("strict_wake", VERIFY_WAKE))
 CHAT_MODEL = CONFIG.get("chat_model") or "llama3:8b"
 WHISPER_MODEL = CONFIG.get("whisper_model") or WHISPER_MODEL
 FOLDERS = [a.lower() for a in CONFIG.get("folders", {}) if a.lower() != "semester"]
@@ -397,14 +397,27 @@ def said_name(text):
                 or (re.search(r"\b%s$" % name, line) and len(words) <= 2))
 
 
+PHANTOMS = ("terima kasih", "terima kasih banyak", "terima kasih telah menonton",
+            "terima kasih sudah menonton", "sampai jumpa di video selanjutnya", "sampai jumpa di")
+
+
+def invented(segment):
+    """Kalimat khas karangan Whisper, dibuang hanya kalau Whisper sendiri kurang yakin."""
+    said = " ".join(re.sub(r"[^a-z ]", " ", segment.text.lower()).split())
+    return said in PHANTOMS and (segment.no_speech_prob > 0.2 or segment.avg_logprob < -0.5)
+
+
 def log(text):
     line = time.strftime("%H:%M:%S") + "  " + text
     try:
         print(line, flush=True)
     except (OSError, AttributeError, UnicodeError):
         pass
-    with open(os.path.join(HERE, "friday.log"), "a", encoding="utf-8") as f:
-        f.write(line + "\n")
+    try:
+        with open(os.path.join(HERE, "friday.log"), "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError:     # log terkunci (editor, antivirus): jangan sampai proses ikut mati
+        pass
 
 
 class Overlay:
@@ -443,8 +456,15 @@ class Overlay:
         self.k.SetEvent(self.listen_event)
 
     def send(self, message):
-        with open(os.path.join(HERE, "friday_cmd.txt"), "w", encoding="utf-8") as f:
+        path = os.path.join(HERE, "friday_cmd.txt")
+        temp = path + ".tmp"
+        with open(temp, "w", encoding="utf-8") as f:
             f.write(message)
+        try:        # ganti sekaligus supaya overlay tidak pernah membaca file setengah jadi
+            os.replace(temp, path)
+        except OSError:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(message)
         self.k.SetEvent(self.command_event)
 
 
@@ -491,18 +511,30 @@ def take_typed():
     """Ambil teks dari kotak ketik (sekali pakai), atau ''."""
     if not os.path.exists(TYPED):
         return ""
-    with open(TYPED, encoding="utf-8-sig") as f:
-        text = f.read().strip()
-    os.remove(TYPED)
-    if os.path.exists(FILES):
-        with open(FILES, encoding="utf-8-sig") as f:
-            attached.extend(line.strip() for line in f if line.strip())
-        os.remove(FILES)
+    try:
+        with open(TYPED, encoding="utf-8-sig") as f:
+            text = f.read().strip()
+        os.remove(TYPED)
+        if os.path.exists(FILES):
+            with open(FILES, encoding="utf-8-sig") as f:
+                attached.extend(line.strip() for line in f if line.strip())
+            os.remove(FILES)
+    except OSError:     # overlay masih menulis atau memegang file: ambil di putaran berikutnya
+        return ""
     return text
 
 
 STOP = os.path.join(HERE, "friday_stop.flag")
 TYPING = os.path.join(HERE, "friday_typing.flag")    # ada = mode ketik, mikrofon diabaikan
+
+
+def rotate_log(path, limit=1_000_000):
+    """Log yang melewati batas dipindah ke .1 (satu generasi), bukan dihapus, supaya jejak error tidak hilang."""
+    try:
+        if os.path.exists(path) and os.path.getsize(path) > limit:
+            os.replace(path, path + ".1")
+    except OSError:     # log sedang dipakai proses lain
+        pass
 
 
 def drain(audio):
@@ -512,10 +544,11 @@ def drain(audio):
 
 def main():
     # Buang sisa sesi lama; log dipotong kalau sudah besar
-    for name, limit in (("friday_chat.flag", 0), ("friday_type.txt", 0), ("friday_files.txt", 0), ("friday_stop.flag", 0), ("friday_typing.flag", 0), ("friday.log", 1000000)):
+    for name, limit in (("friday_chat.flag", 0), ("friday_type.txt", 0), ("friday_files.txt", 0), ("friday_stop.flag", 0), ("friday_typing.flag", 0)):
         path = os.path.join(HERE, name)
         if os.path.exists(path) and os.path.getsize(path) > limit:
             os.remove(path)
+    rotate_log(os.path.join(HERE, "friday.log"))
     import numpy as np
     from faster_whisper import WhisperModel
     from vosk import KaldiRecognizer, Model, SetLogLevel
@@ -626,7 +659,8 @@ def main():
                         sound, language=language, beam_size=3, vad_filter=True,
                         condition_on_previous_text=False)
                     return " ".join(s.text for s in segments
-                                    if s.no_speech_prob < 0.6 and s.avg_logprob > -1.0).strip()
+                                    if s.no_speech_prob < 0.6 and s.avg_logprob > -1.0
+                                    and not invented(s)).strip()
 
                 text = while_beating(transcribe, chat_beat)
             if not text:
@@ -683,7 +717,10 @@ def main():
                 if overlay.ptt():
                     voiced = True
                     break
-                data = audio.get(timeout=5)
+                try:
+                    data = audio.get(timeout=5)
+                except queue.Empty:
+                    raise MicStopped("mikrofon berhenti mengirim suara")
                 recent.append(data)
                 if overlay.busy() or os.path.exists(TYPING):     # suara sendiri / mode ketik
                     wake.Reset()

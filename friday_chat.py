@@ -1,6 +1,7 @@
 """Mode "let's talk": obrolan bebas dengan model lokal di Ollama. Model dilepas saat selesai."""
 import json
 import os
+import queue
 import re
 import subprocess
 import threading
@@ -8,15 +9,17 @@ import time
 import urllib.error
 import urllib.request
 
-from friday_files import identity, read_attachment, retrieve
-from friday_media import act, playing_now, started, volume_note
+from friday_files import HERE, identity, read_attachment, retrieve
+from friday_media import act, playing_now, volume_note
+from friday_memory import Memory
 
 URL = "http://127.0.0.1:11434"
 # Hanya kalimat pendek yang memang pamit, supaya "aku sudah selesai ngoding" tidak ikut keluar
 EXIT = re.compile(
     r"^((oke|ok|ya|udah|sudah|friday|aku mau) )*"
-    r"(keluar|selesai|berhenti|stop|tutup|udahan|sudahan|sudah dulu|udah dulu|dadah|bye|good ?bye|"
-    r"sampai jumpa|that s all|stop talking)"
+    # "stop" atau "berhenti" saja bisa berarti menghentikan musik, jadi harus disertai ngobrol/bicara
+    r"(keluar|selesai|(?:stop|berhenti) (?:dari )?(?:mode )?(?:bicara|ngobrol|chat)|tutup|udahan|sudahan|"
+    r"sudah dulu|udah dulu|dadah|bye|good ?bye|sampai jumpa|that s all|stop talking)"
     r"( (dari )?(mode )?(bicara|ngobrol|chat))?( (ya|deh|dulu|friday|aja))*$")
 
 
@@ -32,11 +35,131 @@ class StopChat(Exception):
     """Tombol keluar ditekan."""
 
 
+class MicStopped(Exception):
+    """Mikrofon berhenti mengirim suara."""
+
+
 def request(path, body=None, timeout=180):
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(URL + path, data, {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as response:
         return json.load(response)
+
+
+def stream_chat(body, cancel, timeout=180):
+    """Hasilkan potongan teks dari /api/chat secara bertahap. Berhenti begitu `cancel` diset."""
+    req = urllib.request.Request(URL + "/api/chat", json.dumps(dict(body, stream=True)).encode(),
+                                 {"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as response:
+        for line in response:
+            if cancel.is_set():
+                return
+            if not line.strip():
+                continue
+            part = json.loads(line)
+            if part.get("error"):
+                raise OSError(part["error"])
+            piece = (part.get("message") or {}).get("content", "")
+            if piece:
+                yield piece
+            if part.get("done"):
+                return
+
+
+BOUNDARY = re.compile(r"(?<=[.!?])\s+|\n+")
+
+
+class Sentences:
+    """Memotong teks yang datang sepotong-sepotong menjadi kalimat utuh.
+
+    Kalimat yang lebih pendek dari `minimum` karakter digabung dengan berikutnya, supaya
+    suara tidak terpotong-potong ("Oke." lalu "Iya."), dan "3.5" atau "Dr. Budi" tidak terbelah."""
+
+    def __init__(self, minimum=25):
+        self.minimum = minimum
+        self.buffer = ""
+
+    def feed(self, piece):
+        self.buffer += piece
+        found = []
+        while True:
+            cut = next((m for m in BOUNDARY.finditer(self.buffer) if m.start() >= self.minimum), None)
+            if not cut:
+                return found
+            found.append(self.buffer[:cut.start()])
+            self.buffer = self.buffer[cut.end():]
+
+    def flush(self):
+        rest, self.buffer = self.buffer.strip(), ""
+        return [rest] if rest else []
+
+
+GREETED = re.compile(r"\b(siapa|who are you|kenalan|namamu|halo|hai|hello|hey|hi)\b")
+
+
+def speak_reply(body, question, say, beat, limit=900, may_ask=True):
+    """Minta jawaban dari model lalu bacakan kalimat demi kalimat selagi model masih menulis.
+
+    Mengembalikan teks yang dibacakan ('' kalau model tidak mengeluarkan apa pun)."""
+    cancel = threading.Event()
+    pieces = queue.Queue()
+
+    def produce():
+        try:
+            for piece in stream_chat(body, cancel):
+                pieces.put(piece)
+            pieces.put(None)
+        except Exception as error:
+            pieces.put(error)
+
+    threading.Thread(target=produce, daemon=True).start()
+    splitter, spoken = Sentences(), []
+    strip_intro = not GREETED.search(question.lower())      # sapaan dibuang kecuali pengguna menyapa
+    size = 0
+    held = []       # pertanyaan yang ditahan karena balasan sebelumnya sudah bertanya
+
+    def deliver(sentences):
+        nonlocal strip_intro, size
+        if not may_ask:
+            parts = [p for chunk in sentences for p in re.split(r"(?<=[.!?])\s+", chunk)]
+            held.extend(p for p in parts if p.rstrip().endswith("?"))
+            sentences = [p for p in parts if not p.rstrip().endswith("?")]
+        for sentence in sentences:
+            sentence = tidy(sentence, limit)
+            if strip_intro:
+                sentence = INTRO.sub("", sentence).strip()
+            if not sentence:
+                continue
+            strip_intro = False
+            if spoken and size + len(sentence) > limit:
+                return True
+            say(sentence)
+            spoken.append(sentence)
+            size += len(sentence) + 1
+        return False
+
+    try:
+        finished = False
+        while not finished:
+            beat()
+            try:
+                item = pieces.get(timeout=1)
+            except queue.Empty:
+                continue
+            if isinstance(item, Exception):
+                raise item
+            if item is None:
+                finished = True
+                if deliver(splitter.flush()):
+                    break
+            elif deliver(splitter.feed(item)):
+                break
+        if not spoken and held:     # isinya cuma pertanyaan: tetap dibacakan
+            may_ask = True
+            deliver(held[:1])
+    finally:
+        cancel.set()        # hentikan model kalau obrolan diputus atau batas panjang tercapai
+    return " ".join(spoken)
 
 
 def while_beating(job, beat):
@@ -59,19 +182,37 @@ def while_beating(job, beat):
     return result["value"]
 
 
-def start_server():
+def start_server(wait=30):
+    """Pastikan Ollama menjawab; kalau belum jalan, nyalakan dan tunggu sampai `wait` detik."""
     try:
         request("/api/tags", timeout=3)
+        return
     except OSError:
-        subprocess.Popen(["ollama", "serve"], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        time.sleep(4)
+        pass
+    subprocess.Popen(["ollama", "serve"], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    end = time.monotonic() + wait
+    while time.monotonic() < end:
+        time.sleep(1)
+        try:
+            request("/api/tags", timeout=3)
+            return
+        except OSError:
+            pass
+    raise OSError("Ollama tidak menjawab dalam %d detik" % wait)
 
 
-def tidy(text):
-    """Buang markdown dan emoji supaya enak dibacakan."""
-    text = re.sub(r"[*_#`>]", "", text)
-    text = text.encode("ascii", "ignore").decode()
-    return " ".join(text.split())[:900]
+EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D]")
+
+
+def tidy(text, limit=900):
+    """Buang markdown dan emoji supaya enak dibacakan; huruf beraksen tetap dipertahankan."""
+    text = EMOJI.sub("", re.sub(r"[*_#`>]", "", text))
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    stop = max(cut.rfind(mark) for mark in (". ", "! ", "? "))     # potong di batas kalimat
+    return cut[:stop + 1] if stop > limit // 2 else cut
 
 
 INTRO = re.compile(
@@ -97,18 +238,70 @@ def local_voice(cache, text, path, voice, language):
     tts.save_audio(wav, path)
 
 
+def auto_memory():
+    """"auto_memory": false di config.json mematikan pencatatan otomatis."""
+    try:
+        with open(os.path.join(HERE, "config.json"), encoding="utf-8-sig") as f:
+            return str(json.load(f).get("auto_memory", True)).lower() != "false"
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+def take_notes(memory, model, log):
+    """Baca ucapan yang belum dibaca dan simpan fakta yang bisa dikutip."""
+    def ask(messages, schema):
+        body = {"model": model, "stream": False, "keep_alive": "5m", "messages": messages, "format": schema,
+                "options": {"temperature": 0, "num_predict": 500, "num_ctx": 6144}}
+        return request("/api/chat", body)["message"]["content"]
+
+    try:
+        added = memory.learn(ask)
+        if added:
+            log("catatan baru: %d" % added)
+    except Exception as error:      # gagal mencatat tidak boleh menjatuhkan obrolan
+        log("catatan: %r" % error)
+
+
+# Dia minta jawaban panjang: batas panjangnya dilonggarkan untuk giliran itu
+LONG = re.compile(r"\b(panjang|paragraf|lengkap|detail|rinci|ceritakan|ceritain|dongeng|long(er)?)\b", re.I)
+HEAVY = re.compile(r"\b(sedih|galau|nangis|meninggal|wafat|kecewa|patah hati|putus|capek|lelah|stres+|cemas|"
+                   r"takut|kesepian|sendirian|bingung banget|marah|kesal|kesel|duka|berduka|kehilangan)\b", re.I)
+
+
+def turn_guide(text, earlier=()):
+    """-> (petunjuk khusus giliran ini, batas token, batas karakter yang dibacakan)."""
+    notes, tokens, limit = [], 220, 900
+    if LONG.search(text):
+        notes.append("Dia minta jawaban panjang: penuhi jumlah paragraf yang dia sebut, abaikan batas satu "
+                     "sampai tiga kalimat. Tetap bahasa lisan, tidak puitis.")
+        tokens, limit = 800, 3500
+    # suasana berat tidak hilang hanya karena kalimat berikutnya tidak menyebut "sedih"
+    if any(HEAVY.search(line) for line in list(earlier)[-2:] + [text]):
+        notes.append("Dia sedang berat. Paling banyak tiga kalimat pendek. Sebut satu hal spesifik yang dia "
+                     "ceritakan barusan. Tanpa nasihat, tanpa 'aku di sini kalau mau cerita', tanpa 'semangat'.")
+    return " ".join(notes), tokens, limit
+
+
+def system_prompt(user):
+    """Dipakai obrolan asli dan coba.py, supaya yang diuji sama persis."""
+    return (identity() + "\n\nLawan bicaramu %s. Bicara dalam Bahasa Indonesia sehari-hari yang santai "
+              "(pakai 'aku' dan 'kamu'); pakai bahasa Inggris kalau dia minta latihan bahasa Inggris. "
+              "Jawabanmu dibacakan dengan suara, jadi biasanya satu sampai tiga kalimat, boleh lebih panjang "
+              "kalau dia memang minta penjelasan atau cerita. Tanpa daftar dan tanpa emoji. "
+              "Kalau ada lampiran, jawab berdasarkan isinya. "
+              "Jangan memperkenalkan diri, menyapa ulang, atau menyebutkan kemampuanmu kecuali ditanya. "
+              "Permintaan membuka Spotify atau memutar lagu dan video ditangani program terpisah: "
+              "jangan pernah mengaku sudah membuka, memutar, atau mengubah apa pun. Kamu juga tidak bisa "
+              "mengubah pengaturan laptop di mode bicara." % user)
+
+
 def chat(model, user, say, hear, beat, log, show=lambda text: None,
          attach=lambda: [], vision="gemma3:4b", standby=None):
     """say(teks) membacakan dan menunggu selesai; hear() mengembalikan ucapan ('' = diam).
 
     standby() menyembunyikan jendela lalu menunggu dipanggil; True kalau dipanggil lewat suara."""
-    system = (identity() + "\n\nLawan bicaramu %s. Selalu jawab dalam Bahasa Indonesia sehari-hari yang santai "
-              "dan natural (pakai 'aku' dan 'kamu'), satu sampai tiga kalimat, tanpa daftar dan tanpa emoji. "
-              "Kalau ada lampiran, jawab berdasarkan isinya. "
-              "Jangan memperkenalkan diri, menyapa ulang, atau menyebutkan kemampuanmu kecuali ditanya. "
-              "Permintaan membuka Spotify atau memutar lagu dan video ditangani program terpisah: "
-              "jangan pernah mengaku sudah membuka, memutar, atau mengubah apa pun." % user)
-    history = []
+    system = system_prompt(user)
+    memory = Memory()
     loaded = False
     try:
         def load():
@@ -117,7 +310,8 @@ def chat(model, user, say, hear, beat, log, show=lambda text: None,
 
         while_beating(load, beat)
         loaded = True
-        say("Halo %s, aku dengerin. Gimana harimu?" % user)
+        say("Aku di sini lagi. Mau lanjut atau ada cerita baru?" if memory.history
+            else "Halo %s, aku dengerin. Gimana harimu?" % user)
         last = time.monotonic()
         before = playing_now()
 
@@ -126,6 +320,8 @@ def chat(model, user, say, hear, beat, log, show=lambda text: None,
             nonlocal last, before
             if message:
                 say(message)
+            if auto_memory():       # dicatat selagi standby, tidak menahan obrolan
+                threading.Thread(target=take_notes, args=(memory, model, log), daemon=True).start()
             log("standby")
             if standby():
                 say("Iya?")
@@ -155,15 +351,22 @@ def chat(model, user, say, hear, beat, log, show=lambda text: None,
                 rest("Oke, aku kecil dulu. Panggil aku kalau perlu ya.")
                 continue
             files = attach()
+            answer = None if files else memory.command(text)
+            if answer:
+                show(text)
+                say(answer)
+                last = time.monotonic()
+                continue
             if not files:           # permintaan musik dikerjakan kode, bukan model
-                earlier = [m["content"] for m in history if m["role"] == "user"]
-                done = while_beating(lambda: act(text, earlier), beat)
-                if done:
+                earlier = [m["content"] for m in memory.history[-12:] if m["role"] == "user"]
+                action = while_beating(lambda: act(text, earlier), beat)
+                if action:
+                    began, done = action
                     show(text)
                     log("aksi: %s" % done)
-                    history.append({"role": "user", "content": text})
-                    history.append({"role": "assistant", "content": done})
-                    if started(done):
+                    memory.add("user", text)
+                    memory.add("assistant", done)
+                    if began:
                         rest(" ".join(filter(None, [done, volume_note(), ENJOY])))
                         continue
                     say(done)
@@ -184,34 +387,56 @@ def chat(model, user, say, hear, beat, log, show=lambda text: None,
                 else:
                     content += "\n\n[Isi file %s]\n%s" % (name, data)
             show(text + "".join("\n[lampiran: %s]" % n for n in names))
-            history.append({"role": "user", "content": content})
-            context = system
+            # isi lampiran hanya dikirim untuk giliran ini; riwayat cukup menyimpan ucapannya
+            memory.note_role(text)
+            if not memory.role:     # selama role play, ucapannya bukan fakta
+                memory.observe(text)
+            memory.add("user", text + "".join("\n[lampiran: %s]" % n for n in names))
+            context = "\n\n".join(filter(None, [system, memory.context(text)]))
             found = retrieve(text)
             if found:
                 context += "\n\nCatatan yang mungkin relevan:\n" + "\n---\n".join(found)
-            messages = [{"role": "system", "content": context}] + history[-12:]
+            # lampiran butuh tempat di konteks, jadi riwayatnya dipendekkan
+            messages = [{"role": "system", "content": context}] + memory.recent(3000 if files else 9000)
+            messages[-1] = {"role": "user", "content": content}
+            said_before = [m["content"] for m in messages[1:-1] if m["role"] == "user"]
+            guide, tokens, limit = turn_guide(text, said_before)
+            previous = next((m["content"] for m in reversed(messages[1:-1]) if m["role"] == "assistant"), "")
+            may_ask = not previous.rstrip().endswith("?")
+            if guide:
+                messages[0] = {"role": "system", "content": context + "\n\n" + guide}
             body = {"model": model, "stream": False, "keep_alive": "5m", "messages": messages,
-                    "options": {"num_predict": 320 if files else 180, "num_ctx": 6144}}
+                    "options": {"num_predict": max(tokens, 320) if files else tokens, "num_ctx": 6144,
+                                # penalti pengulangan yang tinggi merusak bahasa Indonesia (aku, kamu, yang)
+                                "temperature": 0.7, "top_p": 0.9, "repeat_penalty": 1.05}}
             if images:      # llama3 tidak bisa melihat: giliran ini dipakai model penglihatan
                 messages[-1] = {"role": "user", "content": content, "images": images}
                 body.update(model=vision, keep_alive=0)
             try:
-                answer = while_beating(lambda: request("/api/chat", body), beat)
-                reply = no_intro(tidy(answer["message"]["content"]), text) or "Maaf, bisa diulang?"
+                reply = speak_reply(body, text, say, beat, limit, may_ask)
+                if not reply:
+                    reply = "Maaf, bisa diulang?"
+                    say(reply)
             except urllib.error.HTTPError as error:
                 if not images:
                     raise
                 log("model gambar: %r" % error)
                 reply = "Model untuk melihat gambar belum ada. Jalankan ollama pull %s dulu ya." % vision
-            history.append({"role": "assistant", "content": reply})
-            say(reply)
+                say(reply)
+            memory.add("assistant", reply)
+            log("friday: '%s'" % reply)     # supaya hasil uji bisa dinilai dari log
             last = time.monotonic()
             # selagi ada musik, jawab sekali lalu standby lagi (kecuali sedang bertanya balik)
             if playing_now() and not reply.endswith("?"):
                 rest("")
         say("Oke, sampai nanti.")
+        if auto_memory():
+            while_beating(lambda: take_notes(memory, model, log), beat)
     except StopChat:
         log("obrolan diputus lewat tombol")
+    except MicStopped as error:
+        log("obrolan: %s" % error)
+        raise       # biar watchdog menjalankan ulang telinga
     except Exception as error:
         log("obrolan ERROR: %r" % error)
         say("Aku nggak bisa menghubungi modelnya. Cek log ya.")

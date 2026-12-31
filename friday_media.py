@@ -47,10 +47,15 @@ def clean(text):
 
 def mood_of(text):
     table = dict(MOODS)
-    table.update(config().get("moods", {}))
+    custom = config().get("moods", {})
+    if isinstance(custom, dict):
+        table.update(custom)
     for words, query in table.items():
-        if re.search(r"\b(?:%s)\b" % words, text):
-            return query
+        try:
+            if re.search(r"\b(?:%s)\b" % words, text):
+                return query
+        except re.error:        # regex salah di config.json: lewati, jangan matikan obrolan
+            log("moods: pola tidak valid %r" % (words,))
     return None
 
 
@@ -72,8 +77,14 @@ def intent(text, earlier=()):
     opening = re.match(LEAD + r"(?:buka|bukain|open)\b", said)
     playing = re.match(LEAD + PLAY + r"\b", said)
 
-    if opening and re.search(r"\bspotify\b", said) and not rest:
-        return ("open", None)
+    if opening and not rest:
+        if re.search(r"\bspotify\b", said):
+            return ("open", None)
+        if youtube:
+            return ("open_youtube", None)
+    # "setel" juga berarti mengatur: "setel volume 50" bukan permintaan lagu
+    if playing and re.match(r"(?:volume|alarm|timer|pengingat|kecerahan|brightness)\b", rest):
+        return None
 
     generic = rest in ("", "lagu", "musik", "video", "sesuatu", "something", "music")
     mood = mood_of(rest) if len(rest.split()) <= 3 else None
@@ -128,8 +139,14 @@ def playing_now():
     return box.get("value")
 
 
+# kata umum yang tidak boleh membuat lagu salah dianggap cocok
+GENERIC = {"lagu", "musik", "song", "music", "video", "the", "and", "dan", "yang", "di", "dari",
+           "feat", "ft", "official", "lirik", "lyrics", "audio", "by", "a", "of"}
+
+
 def matches(query, *texts):
-    wanted = set(clean(query).split())
+    words = set(clean(query).split())
+    wanted = (words - GENERIC) or words
     have = set(clean(" ".join(texts)).split())
     return bool(wanted) and len(wanted & have) * 2 >= len(wanted)
 
@@ -221,7 +238,7 @@ def wait_for(query, seconds):
 def play_spotify(query):
     now = playing_now()
     if now and matches(query, *now):
-        return "%s dari %s memang lagi diputar." % now
+        return True, "%s dari %s memang lagi diputar." % now
     # ?friday=1 dibaca ekstensi spotify-autoplay, yang menekan play di lagu pertama
     open_spotify("https://open.spotify.com/search/%s/tracks?friday=1" % urllib.parse.quote(query))
     now = wait_for(query, 14)
@@ -233,8 +250,8 @@ def play_spotify(query):
         except Exception as error:
             log("%r" % error)
     if now:
-        return "Oke, sekarang muter %s dari %s." % now
-    return "Pencarian %s sudah aku buka, tapi lagunya belum jalan. Cek ekstensi autoplay-nya ya." % query
+        return True, "Oke, sekarang muter %s dari %s." % now
+    return False, "Pencarian %s sudah aku buka, tapi lagunya belum jalan. Cek ekstensi autoplay-nya ya." % query
 
 
 # ---------- YOUTUBE ----------
@@ -253,9 +270,9 @@ def play_youtube(query):
         video = None
     if not video:
         os.startfile(search)
-        return "Aku buka hasil pencarian %s di YouTube. Pilih yang kamu mau ya." % query
+        return False, "Aku buka hasil pencarian %s di YouTube. Pilih yang kamu mau ya." % query
     os.startfile("https://www.youtube.com/watch?v=%s&list=RD%s" % (video, video))
-    return "Aku buka di YouTube ya, %s." % query
+    return True, "Aku buka di YouTube ya, %s." % query
 
 
 # ---------- VOLUME ----------
@@ -314,27 +331,27 @@ def volume_note(volume=None):
     return ""
 
 
-def started(reply):
-    """Balasan dari act() yang berarti musik atau video sekarang berjalan."""
-    return reply.startswith(("Oke, sekarang muter", "Aku buka di YouTube")) or reply.endswith("memang lagi diputar.")
-
-
 def act(text, earlier=()):
-    """Jalankan kalau ucapan itu permintaan musik; kembalikan balasan, selain itu None."""
-    found = intent(text, earlier)
-    if not found:
-        return None
-    kind, query = found
+    """Jalankan kalau ucapan itu permintaan musik.
+
+    -> (mulai, balasan), mulai = True kalau musik atau video sekarang berjalan; None kalau bukan permintaan musik."""
     try:
+        found = intent(text, earlier)
+        if not found:
+            return None
+        kind, query = found
         if kind == "open":
             open_spotify()
-            return "Spotify aku buka ya."
+            return False, "Spotify aku buka ya."
+        if kind == "open_youtube":
+            os.startfile(config().get("apps", {}).get("youtube", {}).get("path") or "https://www.youtube.com")
+            return False, "YouTube aku buka ya."
         if kind == "ask":
-            return "Lagi pengen suasana apa? Santai, semangat, sedih, atau buat fokus?"
+            return False, "Lagi pengen suasana apa? Santai, semangat, sedih, atau buat fokus?"
         return play_spotify(query) if kind == "spotify" else play_youtube(query)
     except Exception as error:
         print("media: %r" % error, file=sys.stderr)
-        return "Maaf, aku gagal menjalankannya."
+        return False, "Maaf, aku gagal menjalankannya."
 
 
 if __name__ == "__main__":
