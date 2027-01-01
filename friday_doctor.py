@@ -30,6 +30,7 @@ KEYS = {
     "chat_whisper_model": str, "local_voice": str, "volume_loud": int, "volume_soft": int, "auto_memory": None,
     "project_folder": str, "start_coding": list, "apps": dict, "folders": dict, "hotkeys": dict,
     "alerts": None, "modes": dict, "schedule": dict, "moods": dict, "orb": None, "clipboard_toasts": None,
+    "log_chat": None, "chat_keep_alive": str,
     # dibaca C# di src/ (Setting dan Number); tipe bebas karena C# mengonversinya sendiri
     "chat_voice": None, "proactive": None, "quiet_from": None, "quiet_to": None, "proactive_gap": None,
     "snooze_minutes": None, "break_after": None, "orb_position": None, "talk_close": None,
@@ -169,10 +170,32 @@ def check_writable(folder=HERE):
         return [(FAIL, "folder", "tidak bisa menulis log dan file sementara: %s" % error)]
 
 
+def check_memory(reader=None):
+    """Sisa RAM. Model chat 8B, Whisper, dan suara lokal bersama-sama butuh beberapa GB."""
+    if reader is None:
+        from friday_files import free_ram as reader
+    memory = reader()
+    if not memory:
+        return []
+    free, total = memory
+    text = "%.1f GB sisa dari %.0f GB" % (free, total)
+    if free < 2:
+        return [(WARN, "RAM", text + ", mode bicara bisa lambat atau MemoryError. Tutup aplikasi berat")]
+    return [(OK, "RAM", text)]
+
+
+def check_log(folder=HERE, limit=1_000_000):
+    path = os.path.join(folder, "friday.log")
+    if os.path.exists(path) and os.path.getsize(path) > limit:
+        return [(WARN, "friday.log", "%.1f MB, dipotong otomatis saat Friday dinyalakan ulang" % (os.path.getsize(path) / 1e6))]
+    return []
+
+
 def run():
     results = check_python() + check_packages()
     config, found = load_config()
-    results += found + check_microphone() + check_ollama(config) + check_whisper_cache(config) + check_writable()
+    results += found + check_microphone() + check_memory() + check_ollama(config) + check_whisper_cache(config)
+    results += check_writable() + check_log()
     return results
 
 

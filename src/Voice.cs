@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -74,7 +74,11 @@ public partial class ClipboardOverlay
         earsStartedOnce = true;
         listenSignal = Signal("Friday_Listen", OnListening);
         commandSignal = Signal("Friday_Command", OnCommand);
-        thinkingSignal = Signal("Friday_Thinking", () => { if (listening) thinking = true; });
+        thinkingSignal = Signal("Friday_Thinking", () =>
+        {
+            if (listening) thinking = true;
+            if (chatting) ChatStatus("Berpikir...");
+        });
         pttSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "Friday_PTT");
 
         busySignal = new EventWaitHandle(false, EventResetMode.ManualReset, "Friday_Busy");
@@ -119,10 +123,16 @@ public partial class ClipboardOverlay
         if (listening) return;
         if (!earsReady || ears == null || ears.HasExited)
         {
-            DisplayMessage("Ears not ready", Color.FromArgb(255, 159, 10));
+            bool restarted = WakeEarsIfDead();
+            DisplayMessage(restartingMessage(restarted), Color.FromArgb(255, 159, 10));
             return;
         }
         pttSignal.Set();
+    }
+
+    string restartingMessage(bool restarted)
+    {
+        return restarted ? "Starting ears, tunggu sebentar..." : "Loading ears, tunggu sebentar...";
     }
 
     void OnListening()
@@ -139,6 +149,7 @@ public partial class ClipboardOverlay
         Duck();
         listenTimeout.Stop();
         listenTimeout.Start();
+        PulseOrb(SkyTheme.BubbleMine, false, 6);
         if (chatting) ChatStatus("Mendengarkan...");
         else DisplayMessage("Listening...", Color.FromArgb(0, 200, 255));
     }
@@ -149,6 +160,13 @@ public partial class ClipboardOverlay
         try { message = File.ReadAllText(Path.Combine(Path.GetDirectoryName(voiceDir), "friday_cmd.txt")).Trim(); }
         catch (IOException) { return; }
 
+        // Transkrip draf langsung dikirim selagi pengguna masih berbicara: jangan matikan state listening
+        if (message.StartsWith("hearing:"))
+        {
+            if (chatting && chatWindow != null) chatWindow.SetHearing(message.Substring(8));
+            return;
+        }
+
         listenTimeout.Stop();
         listening = false;
         thinking = false;
@@ -156,13 +174,18 @@ public partial class ClipboardOverlay
 
         if (off) return;
         if (message == "chatoff") { EndChat(false); return; }
-        // standby: jendela obrolan disembunyikan, isinya tetap; tinggal orb di pojok
-        if (message == "standby") { if (chatWindow != null) chatWindow.Hide(); return; }
-        if (message == "resume") { if (chatting && chatWindow != null) chatWindow.Open(); return; }
+        // standby: jendela obrolan disembunyikan, isinya tetap; tinggal orb maskot di pojok
+        if (message == "standby") { chatStandby = true; if (chatWindow != null) chatWindow.Hide(); return; }
+        if (message == "resume") { chatStandby = false; PulseOrb(SkyTheme.SkyTop, false, 6); if (chatting && chatWindow != null) chatWindow.Open(); return; }
         if (message.StartsWith("you:")) { if (chatting && chatWindow != null) { chatWindow.Add(true, message.Substring(4)); ChatStatus("Berpikir..."); } return; }
-        if (chatting && message == "idle") return;
+        if (chatting && message == "idle")
+        {
+            if (chatWindow != null) chatWindow.SetVoiceState(false, false, false, File.Exists(TypingFlag));
+            return;
+        }
         if (message.StartsWith("say:")) { SpeakReply(message.Substring(4)); return; }
-        if (message == "ready") { earsReady = true; DisplayMessage(ASSISTANT_NAME + " is ready", Color.FromArgb(50, 255, 126)); }
+        if (message == "ready") { earsReady = true; earsFailures = 0; PulseOrb(SkyTheme.MintGood, true, 10); DisplayMessage(ASSISTANT_NAME + " is ready", Color.FromArgb(50, 255, 126)); }
+        else if (message == "lowram") DisplayMessage("RAM hampir penuh, tutup aplikasi berat", Color.FromArgb(255, 159, 10));
         else if (message == "error") DisplayMessage("Ears error, cek friday.log", Color.FromArgb(255, 59, 48));
         else if (message == "idle") DisplayMessage("Standby", Color.FromArgb(160, 160, 160));
         else if (message == "done") DisplayMessage("Standby", Color.FromArgb(160, 160, 160));
@@ -176,6 +199,7 @@ public partial class ClipboardOverlay
                             message.StartsWith("playing:") || message.StartsWith("folder:") || message == "system" || message == "help" || message == "start coding" ||
                             message == "goodbye" || message == "later" || message.StartsWith("add:") || message == "lets talk" || message == "type box";
             if (!question) DisplayMessage("Heard: " + message, Color.FromArgb(50, 255, 126));
+            PulseOrb(SkyTheme.MintGood, true, 8);
             if (message != "confirm" && message != "cancel" && message != "later") pending = null;
             Record(message.Split(':')[0]);
             Execute(message);

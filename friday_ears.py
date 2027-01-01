@@ -6,9 +6,11 @@ Normalnya dijalankan otomatis oleh ClipboardOverlay.ps1.
 """
 import asyncio
 import json
+import mmap
 import os
 import queue
 import re
+import struct
 import sys
 import threading
 import time
@@ -16,6 +18,7 @@ from collections import deque
 from datetime import date, datetime, timedelta, timezone
 
 from friday_chat import MicStopped, StopChat, chat, local_voice, while_beating
+from friday_files import free_ram, stamp
 
 WAKE_WORD = True            # False = hanya Ctrl+Alt+Space
 VERIFY_WAKE = False         # True = cek ulang pakai Whisper (lebih jarang salah, lebih susah dipanggil)
@@ -246,7 +249,9 @@ def health():
             __import__("winrt.windows." + name)
         except ImportError:
             missing.append(name)
-    return "health:%s\t%s" % (mic.replace("\t", " "), ", ".join(missing))
+    memory = free_ram()
+    ram = "%.1f/%.0f" % memory if memory else ""
+    return "health:%s\t%s\t%s" % (mic.replace("\t", " "), ", ".join(missing), ram)
 
 
 def folder_command(clean):
@@ -408,7 +413,7 @@ def invented(segment):
 
 
 def log(text):
-    line = time.strftime("%H:%M:%S") + "  " + text
+    line = stamp() + "  " + text
     try:
         print(line, flush=True)
     except (OSError, AttributeError, UnicodeError):
@@ -468,27 +473,96 @@ class Overlay:
         self.k.SetEvent(self.command_event)
 
 
+class VoiceMeter:
+    """Memori bersama 64 byte ('Friday_VoiceMeter') agar overlay C# menggambar gelombang suara 60 FPS tanpa menyentuh disk."""
+    FMT = "<IB3xf12f4x"
+    EDGES = (2, 5, 8, 12, 17, 23, 30, 38, 48, 60, 74, 92, 118)     # indeks bin rfft 16 kHz / 1600 sampel (~20 Hz - 1.2 kHz + harmonik)
+
+    def __init__(self, tag="Friday_VoiceMeter"):
+        self.tick = 0
+        try:
+            self.buf = mmap.mmap(-1, 64, tagname=tag)
+        except (OSError, TypeError, ValueError):
+            self.buf = None     # Linux/tes tanpa tagname Windows: tetap aman lewat fallback bytearray
+            self.raw = bytearray(64)
+
+    def write(self, state, rms=0.0, bands=()):
+        self.tick = (self.tick + 1) & 0xFFFFFFFF or 1
+        vals = list(bands)[:12]
+        if len(vals) < 12:
+            vals.extend([0.0] * (12 - len(vals)))
+        packed = struct.pack(self.FMT, self.tick, int(state) & 0xFF, float(rms), *vals)
+        if self.buf is not None:
+            try:
+                self.buf.seek(0)
+                self.buf.write(packed)
+            except (OSError, ValueError):
+                pass
+        else:
+            self.raw[:] = packed
+
+    def clear(self):
+        self.write(0, 0.0, ())
+
+    def close(self):
+        if self.buf is not None:
+            try:
+                self.clear()
+                self.buf.close()
+            except (OSError, ValueError):
+                pass
+            self.buf = None
+
+
+def spectrum_bands(chunk, np):
+    """(rms 0..1, 12 pita frekuensi 0..1) dari 1 blok audio int16."""
+    samples = chunk.astype(np.float32) / 32768.0
+    if samples.size == 0:
+        return 0.0, [0.0] * 12
+    rms = min(1.0, float(np.sqrt(np.mean(samples * samples))) * 5.5)
+    windowed = samples * np.hanning(samples.size)
+    mag = np.abs(np.fft.rfft(windowed))
+    scale = max(1.0, samples.size * 0.045)
+    bands = []
+    for a, b in zip(VoiceMeter.EDGES, VoiceMeter.EDGES[1:]):
+        hi = min(mag.size, max(a + 1, b))
+        lo = min(a, hi - 1)
+        val = float(np.mean(mag[lo:hi])) / scale if hi > lo else 0.0
+        bands.append(min(1.0, val ** 0.65))
+    return rms, bands
+
+
 def loudness(chunk, np):
     return float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
 
 
-def record(audio, np, floor=0.0, longest=50, pause=8, stop=None):
+def record(audio, np, floor=0.0, longest=50, pause=8, stop=None, meter=None, on_progress=None):
     """Rekam sampai hening setelah ada suara. floor = bising sekitar, supaya keramaian diabaikan."""
     gate = min(max(300.0, floor * 2), 1500.0)
     chunks, peak, quiet, voiced = [], 0.0, 0, 0
-    for i in range(longest):
-        if stop and stop():     # ada ketikan masuk
-            return None
-        chunk = np.frombuffer(audio.get(timeout=2), dtype=np.int16)
-        chunks.append(chunk)
-        level = loudness(chunk, np)
-        peak = max(peak, level)
-        voiced += level > gate
-        quiet = quiet + 1 if level < max(gate * 0.7, peak * 0.25) else 0
-        if peak > gate and quiet >= pause:
-            break
-        if peak <= gate and i >= 35:     # tidak ada yang bicara
-            break
+    try:
+        for i in range(longest):
+            if stop and stop():     # ada ketikan masuk atau rekaman dibatalkan
+                return None
+            chunk = np.frombuffer(audio.get(timeout=2), dtype=np.int16)
+            chunks.append(chunk)
+            level = loudness(chunk, np)
+            peak = max(peak, level)
+            active = level > gate
+            voiced += active
+            if meter is not None:
+                rms, bands = spectrum_bands(chunk, np)
+                meter.write(2 if active else 1, rms, bands)
+            if on_progress is not None and voiced >= 6 and len(chunks) % 11 == 0:
+                on_progress(chunks)
+            quiet = quiet + 1 if level < max(gate * 0.7, peak * 0.25) else 0
+            if peak > gate and quiet >= pause:
+                break
+            if peak <= gate and i >= 35:     # tidak ada yang bicara
+                break
+    finally:
+        if meter is not None:
+            meter.clear()
     if voiced < 3:      # tidak ada suara: jangan suruh Whisper menebak
         return None
     return np.concatenate(chunks).astype(np.float32) / 32768.0
@@ -526,6 +600,7 @@ def take_typed():
 
 STOP = os.path.join(HERE, "friday_stop.flag")
 TYPING = os.path.join(HERE, "friday_typing.flag")    # ada = mode ketik, mikrofon diabaikan
+CANCEL = os.path.join(HERE, "friday_cancel.flag")    # ada = batalkan tangkapan suara saat ini
 
 
 def rotate_log(path, limit=1_000_000):
@@ -542,9 +617,51 @@ def drain(audio):
         audio.get_nowait()
 
 
+def open_whisper(name, setup=False, factory=None):
+    """Muat WhisperModel dengan fallback otomatis saat RAM tipis.
+
+    CTranslate2 `int8` kadang melempar MemoryError('bad allocation') saat kuantisasi ulang
+    dari bobot float32 di disk ketika RAM sisa < 1 GB, sedangkan `float32` / model lebih kecil
+    tetap berhasil dimuat."""
+    if factory is None:
+        from faster_whisper import WhisperModel as factory
+    import gc
+
+    candidates = [name]
+    low = str(name).lower()
+    for alt in (("base.en", "tiny.en") if low.endswith(".en") else ("base", "tiny")):
+        if alt not in candidates:
+            candidates.append(alt)
+
+    last_error = None
+    for idx, model_name in enumerate(candidates):
+        # Untuk kandidat pertama coba cache lokal dulu; model fallback yang lebih kecil boleh diunduh bila perlu
+        local_modes = (not setup,) if idx == 0 else (True, False)
+        for local_only in local_modes:
+            for compute in ("int8", "float32"):
+                for threads in (2, 1):
+                    try:
+                        gc.collect()
+                        model = factory(model_name, device="cpu", compute_type=compute,
+                                        cpu_threads=threads, num_workers=1, local_files_only=local_only)
+                        if model_name != name or compute != "int8":
+                            log("whisper fallback aktif: %s (%s, threads=%d)" % (model_name, compute, threads))
+                        return model
+                    except MemoryError as err:
+                        last_error = err
+                        continue
+                    except Exception as err:
+                        last_error = err
+                        break       # bukan masalah alokasi RAM (mis. model fallback belum diunduh)
+            else:
+                continue
+    raise last_error if last_error is not None else RuntimeError("gagal memuat Whisper: " + str(name))
+
+
 def main():
     # Buang sisa sesi lama; log dipotong kalau sudah besar
-    for name, limit in (("friday_chat.flag", 0), ("friday_type.txt", 0), ("friday_files.txt", 0), ("friday_stop.flag", 0), ("friday_typing.flag", 0)):
+    for name, limit in (("friday_chat.flag", 0), ("friday_type.txt", 0), ("friday_files.txt", 0),
+                        ("friday_stop.flag", 0), ("friday_typing.flag", 0), ("friday_cancel.flag", 0)):
         path = os.path.join(HERE, name)
         if os.path.exists(path) and os.path.getsize(path) > limit:
             os.remove(path)
@@ -557,20 +674,30 @@ def main():
     setup = "--setup" in sys.argv
     test = "--test" in sys.argv
 
-    whisper = WhisperModel(WHISPER_MODEL, device="cpu", compute_type="int8",
-                           local_files_only=not setup)
-    vosk_model = Model(lang="en-us")        # diunduh otomatis kalau belum ada
     if setup:
+        open_whisper(WHISPER_MODEL, setup=True)
+        Model(lang="en-us")
         log("Model siap.")
         return
 
+    vosk_model = Model(lang="en-us")        # ringan (~50 MB), nyala cepat dalam ~1 detik
     import sounddevice as sd
     overlay = None if test else Overlay(int(sys.argv[sys.argv.index("--parent") + 1]))
+    meter = VoiceMeter()
     wake = KaldiRecognizer(vosk_model, RATE, json.dumps([NAME, "hey " + NAME, "[unk]"]))
     for word in NAME.split():
         if vosk_model.vosk_model_find_word(word) < 0:
             log("PERINGATAN: '%s' tidak ada di kamus Vosk, pilih nama lain" % word)
     audio = queue.Queue()
+
+    cmd_ears = {}
+    cmd_lock = threading.Lock()
+
+    def ensure_cmd_whisper():
+        with cmd_lock:
+            if "model" not in cmd_ears:
+                cmd_ears["model"] = open_whisper(WHISPER_MODEL, setup=False)
+            return cmd_ears["model"]
 
     def capture(data, frames, when, status):
         audio.put(bytes(data))
@@ -580,6 +707,14 @@ def main():
         log("Telinga siap (lanjutan: %s). Panggil 'Hey %s'." % (FOLLOW_UP, NAME.title()))
         if overlay:
             overlay.send("ready")
+
+        def warm_cmd_whisper():
+            try:
+                ensure_cmd_whisper()
+            except Exception as error:
+                log("whisper perintah ditunda (RAM tipis): %r" % error)
+
+        threading.Thread(target=warm_cmd_whisper, daemon=True).start()
         hits = 0
         recent = deque(maxlen=25)       # 2,5 detik terakhir
         levels = deque(maxlen=100)      # 10 detik, untuk mengukur bising sekitar
@@ -593,7 +728,13 @@ def main():
                     f.write("1")
 
         chat_ears = {}                  # model Whisper multibahasa, hanya selama mode bicara
+        whisper_lock = threading.Lock()
         language = CONFIG.get("chat_language") or "id"
+
+        def ensure_chat_whisper():
+            if "model" not in chat_ears:        # pertama kali: diunduh (~500 MB) atau fallback hemat RAM
+                chat_ears["model"] = open_whisper(CONFIG.get("chat_whisper_model") or "small", setup=False)
+            return chat_ears["model"]
 
         def chat_beat():
             if os.path.exists(STOP):
@@ -632,6 +773,11 @@ def main():
             wait_ptt(60)                # overlay memberi sinyal setelah selesai bicara
 
         def hear():
+            if os.path.exists(CANCEL):
+                try:
+                    os.remove(CANCEL)
+                except OSError:
+                    pass
             typed = take_typed()
             if typed:
                 return typed
@@ -642,28 +788,85 @@ def main():
             overlay.listening()
             time.sleep(0.25)
             drain(audio)
+
+            preview_busy = [False]
+            last_draft = [""]
+            recording_active = [True]
+
+            def push_draft(chunks):
+                if preview_busy[0] or "model" not in chat_ears:
+                    return
+                # Ambil maksimal ~5.5 detik terakhir agar transkrip draf selalu cepat
+                tail = np.concatenate(chunks[-55:]).astype(np.float32) / 32768.0
+                preview_busy[0] = True
+
+                def job():
+                    try:
+                        with whisper_lock:
+                            if not recording_active[0] or "model" not in chat_ears:
+                                return
+                            segs, _ = chat_ears["model"].transcribe(
+                                tail, language=language, beam_size=1, vad_filter=True,
+                                condition_on_previous_text=False)
+                        draft = " ".join(s.text for s in segs
+                                         if s.no_speech_prob < 0.65 and not invented(s)).strip()
+                        if draft and draft != last_draft[0] and recording_active[0] and not os.path.exists(CANCEL):
+                            last_draft[0] = draft
+                            overlay.send("hearing:" + draft)
+                    except Exception:
+                        pass
+                    finally:
+                        preview_busy[0] = False
+
+                threading.Thread(target=job, daemon=True).start()
+
             sound = record(audio, np, noise_floor(), longest=150, pause=12,
-                           stop=lambda: any(map(os.path.exists, (TYPED, STOP, TYPING))))
+                           stop=lambda: any(map(os.path.exists, (TYPED, STOP, TYPING, CANCEL))),
+                           meter=meter, on_progress=push_draft)
+            recording_active[0] = False
             chat_beat()
+            if os.path.exists(CANCEL):
+                try:
+                    os.remove(CANCEL)
+                except OSError:
+                    pass
+                overlay.send("hearing:")
+                overlay.send("idle")
+                time.sleep(0.25)
+                return ""
             typed = take_typed()
             if typed:
+                overlay.send("hearing:")
                 return typed
             text = ""
             if sound is not None:
                 overlay.thinking()
+
                 def transcribe():
-                    if "model" not in chat_ears:        # pertama kali: diunduh (~500 MB)
-                        chat_ears["model"] = WhisperModel(
-                            CONFIG.get("chat_whisper_model") or "small", device="cpu", compute_type="int8")
-                    segments, _ = chat_ears["model"].transcribe(
-                        sound, language=language, beam_size=3, vad_filter=True,
-                        condition_on_previous_text=False)
+                    with whisper_lock:
+                        model = ensure_chat_whisper()
+                        segments, _ = model.transcribe(
+                            sound, language=language, beam_size=3, vad_filter=True,
+                            condition_on_previous_text=False)
                     return " ".join(s.text for s in segments
                                     if s.no_speech_prob < 0.6 and s.avg_logprob > -1.0
                                     and not invented(s)).strip()
 
-                text = while_beating(transcribe, chat_beat)
+                try:
+                    text = while_beating(transcribe, chat_beat)
+                except MemoryError as error:
+                    log("whisper obrolan gagal karena RAM penuh: %r" % error)
+                    overlay.send("lowram")
+                    text = ""
+                if os.path.exists(CANCEL):      # dibatalkan pengguna saat Whisper memproses
+                    try:
+                        os.remove(CANCEL)
+                    except OSError:
+                        pass
+                    text = ""
             if not text:
+                if last_draft[0]:
+                    overlay.send("hearing:")
                 overlay.send("idle")
             return text
 
@@ -683,12 +886,15 @@ def main():
                 for _ in range(3):          # tunggu ujung katanya
                     recent.append(audio.get(timeout=2))
                 clip = np.frombuffer(b"".join(recent), dtype=np.int16)
-                segments, _ = whisper.transcribe(
-                    clip.astype(np.float32) / 32768.0, language="en", beam_size=1,
-                    vad_filter=True, condition_on_previous_text=False)
-                check = " ".join(s.text for s in segments).strip()
-                called = said_name(check)
-                log("wake '%s' cek '%s' -> %s" % (heard, check, called))
+                try:
+                    segments, _ = ensure_cmd_whisper().transcribe(
+                        clip.astype(np.float32) / 32768.0, language="en", beam_size=1,
+                        vad_filter=True, condition_on_previous_text=False)
+                    check = " ".join(s.text for s in segments).strip()
+                    called = said_name(check)
+                    log("wake '%s' cek '%s' -> %s" % (heard, check, called))
+                except MemoryError as error:
+                    log("verify_wake dilewati (RAM tipis): %r" % error)
                 if not called:
                     hits = 0
                     recent.clear()
@@ -760,12 +966,29 @@ def main():
                 os.remove(flag)
                 if os.path.exists(STOP):
                     os.remove(STOP)
+                if os.path.exists(CANCEL):
+                    os.remove(CANCEL)
+                # Lepas Whisper perintah berbahasa Inggris selama Mode Bicara agar RAM hemat ~500 MB
+                with cmd_lock:
+                    cmd_ears.clear()
+                import gc
+                gc.collect()
+
+                def warm_whisper():
+                    try:
+                        with whisper_lock:
+                            ensure_chat_whisper()
+                    except Exception as error:
+                        log("whisper obrolan: %r" % error)
+
+                threading.Thread(target=warm_whisper, daemon=True).start()
                 try:
                     chat(CHAT_MODEL, str(CONFIG.get("user_name") or "kamu"), say, hear, chat_beat, log, show,
                          take_attached, CONFIG.get("vision_model") or "gemma3:4b", standby)
                 except StopChat:        # ditekan saat kalimat penutup
                     pass
-                chat_ears.clear()
+                with whisper_lock:
+                    chat_ears.clear()
                 if os.path.exists(STOP):
                     os.remove(STOP)
                 overlay.send("chatoff")
@@ -803,7 +1026,7 @@ def main():
                 follow = follows > 0
                 log("mendengarkan..." + (" (lanjutan)" if follow else ""))
 
-                sound = record(audio, np, noise_floor(), stop=lambda: os.path.exists(TYPING))
+                sound = record(audio, np, noise_floor(), stop=lambda: os.path.exists(TYPING), meter=meter)
                 if os.path.exists(TYPING):      # kotak ketik dibuka di tengah rekaman
                     overlay.send("idle")
                     break
@@ -812,11 +1035,17 @@ def main():
                     if overlay:
                         overlay.thinking()
                     # Tanpa initial_prompt: daftar perintah di prompt bikin Whisper mengarang dari bising
-                    segments, _ = whisper.transcribe(
-                        sound, language="en", beam_size=5, vad_filter=True,
-                        condition_on_previous_text=False)
-                    text = " ".join(s.text for s in segments
-                                    if s.no_speech_prob < 0.6 and s.avg_logprob > -1.0).strip()
+                    try:
+                        segments, _ = ensure_cmd_whisper().transcribe(
+                            sound, language="en", beam_size=5, vad_filter=True,
+                            condition_on_previous_text=False)
+                        text = " ".join(s.text for s in segments
+                                        if s.no_speech_prob < 0.6 and s.avg_logprob > -1.0).strip()
+                    except MemoryError as error:
+                        log("whisper perintah gagal karena RAM penuh: %r" % error)
+                        if overlay:
+                            overlay.send("lowram")
+                        break
                 log("teks '%s'" % text)
                 command = match(text)
                 command = prepare(command)

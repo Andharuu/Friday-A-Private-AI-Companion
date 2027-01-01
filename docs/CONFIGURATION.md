@@ -30,8 +30,10 @@ Restart Friday after editing.
 
 | Key | Default | Description |
 |---|---|---|
-| `chat_model` | `llama3:8b` | Ollama model for conversation |
+| `chat_model` | `llama3:8b` (code fallback); `aisingapore/Llama-SEA-LION-v3-8B-IT:q4_k_m` in `config.example.json` | Ollama model for conversation |
 | `auto_memory` | `true` | Take notes about you from chat, stored locally in `memory/` |
+| `log_chat` | `true` | Write talk-mode transcripts to `friday.log`. `false` logs only character counts |
+| `chat_keep_alive` | `5m` | How long Ollama keeps the chat model in memory after a turn (e.g. `2m`, `5m`) |
 | `vision_model` | `gemma3:4b` | Ollama model used on turns with an image |
 | `chat_language` | `id` | Whisper and Supertonic language |
 | `chat_whisper_model` | `small` | Multilingual Whisper model, downloaded on first use |
@@ -107,7 +109,7 @@ failures, not warnings.
 
 | File | Purpose |
 |---|---|
-| `friday.log` | Log and transcript. Truncated above 1 MB at startup |
+| `friday.log`, `friday.log.1` | Timestamped log (`YYYY-MM-DD HH:MM:SS`). Rotated to `.1` above 1 MB at startup |
 | `friday_alive` | Heartbeat read by the watchdog |
 | `friday_cmd.txt`, `friday_type.txt`, `friday_files.txt`, `*.flag` | Short-lived messages between Python and the overlay |
 | `friday_stats.csv` | Weekly stats |

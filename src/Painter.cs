@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -32,9 +32,9 @@ public class MediaInfo
     public Bitmap Art;
     public double Position, Duration;   // detik
     public bool Playing;
-    public Color Accent = Color.FromArgb(255, 110, 199), Accent2 = Color.FromArgb(90, 200, 250);
+    public Color Accent = SkyTheme.BubbleMine, Accent2 = SkyTheme.SkyMid;
 
-    // Warna paling hidup di sampul; piksel pucat/gelap hampir tidak dihitung
+    // Warna paling hidup di sampul; diatur kontrasnya agar terbaca tajam di atas kartu awan terang
     public void PickColors()
     {
         if (Art == null) return;
@@ -48,26 +48,35 @@ public class MediaInfo
                     double weight = 0.02 + sat * sat * (1 - Math.Abs(light - 0.5) * 2);
                     r += c.R * weight; g += c.G * weight; b += c.B * weight; sum += weight;
                 }
-        Color main = Color.FromArgb((int)(r / sum), (int)(g / sum), (int)(b / sum));
-        double top = Math.Max(1, Math.Max((int)main.R, Math.Max((int)main.G, (int)main.B)));
-        double lift = 245 / top;        // cerahkan supaya terbaca di kartu gelap
-        Accent = Color.FromArgb((int)(main.R * lift), (int)(main.G * lift), (int)(main.B * lift));
-        Accent2 = Color.FromArgb((Accent.R + 255) / 2, (Accent.G + 255) / 2, (Accent.B + 255) / 2);
+        int mr = (int)(r / sum), mg = (int)(g / sum), mb = (int)(b / sum);
+        // Jaga agar warna utama tidak terlalu pucat di atas kartu putih-awan (target puncak ~185-215)
+        double top = Math.Max(1, Math.Max(mr, Math.Max(mg, mb)));
+        double scale = top > 215 ? 205.0 / top : (top < 110 ? 155.0 / top : 1.0);
+        int ar = Math.Min(230, (int)(mr * scale));
+        int ag = Math.Min(230, (int)(mg * scale));
+        int ab = Math.Min(230, (int)(mb * scale));
+        Accent = Color.FromArgb(ar, ag, ab);
+        Accent2 = SkyTheme.Mix(Accent, SkyTheme.SkyTop, 0.42);
     }
 }
 
 // Menggambar kartu kaca (glassmorphism). Ukuran dalam px pada skala 100%.
 public static class DialogPainter
 {
-    const int W = 380, ROW = 34, RADIUS = 22;
+    const int W = 392, ROW = 40, RADIUS = 26;
     const int PAD = 24, SLIDE_X = 64;           // ruang bayangan dan ruang geser
     public const int OPEN_MS = 600, CLOSE_MS = 320, WORD_GAP = 70;
 
-    static int Height(int rows) { return 96 + rows * ROW + 12; }
+    static int Height(int rows) { return 104 + rows * ROW + 14; }
 
     public static Size CanvasSize(int rows, float s)
     {
         return new Size((int)((W + PAD + SLIDE_X) * s), (int)((Height(rows) + PAD * 2) * s));
+    }
+
+    public static Size MediaCanvasSize(float s)
+    {
+        return new Size((int)((W + PAD + SLIDE_X) * s), (int)((186 + PAD * 2) * s));
     }
 
     // Posisi tepi kanan kartu di dalam kanvas, untuk penempatan di layar
@@ -123,24 +132,17 @@ public static class DialogPainter
         return path;
     }
 
-    // Ikon Friday: orb dengan cincin gradasi, intinya berdenyut saat bicara
+    // Ikon Friday: maskot Cloud Buddy mini di atas lencana langit bulat
     public static void Avatar(Graphics g, float x, float y, double t, bool talking)
     {
-        float pulse = talking ? (float)Math.Abs(Math.Sin(t / 170)) : 0;
+        using (LinearGradientBrush badge = new LinearGradientBrush(new RectangleF(x - 1, y - 1, 32, 32),
+                   SkyTheme.SkyTop, SkyTheme.SkySoft, 65f))
+            g.FillEllipse(badge, x, y, 30, 30);
+        using (Pen rim = new Pen(Color.FromArgb(210, 255, 255, 255), 1.4f))
+            g.DrawEllipse(rim, x + 0.5f, y + 0.5f, 29, 29);
 
-        using (SolidBrush dark = new SolidBrush(Color.FromArgb(120, 10, 10, 18)))
-            g.FillEllipse(dark, x, y, 30, 30);
-
-        using (LinearGradientBrush ring = new LinearGradientBrush(new RectangleF(x - 1, y - 1, 32, 32),
-                   Color.FromArgb(255, 110, 199), Color.FromArgb(90, 200, 250), 45f))
-        using (Pen pen = new Pen(ring, 2.2f))
-            g.DrawEllipse(pen, x + 2, y + 2, 26, 26);
-
-        float r = 4.5f + pulse * 2.5f;
-        using (SolidBrush halo = new SolidBrush(Color.FromArgb(50, 255, 255, 255)))
-            g.FillEllipse(halo, x + 15 - r - 3, y + 15 - r - 3, (r + 3) * 2, (r + 3) * 2);
-        using (SolidBrush core = new SolidBrush(Color.White))
-            g.FillEllipse(core, x + 15 - r, y + 15 - r, r * 2, r * 2);
+        MascotAvatar.Draw(g, x + 15f, y + 16f, 10.5f,
+                          talking ? MascotMood.Speaking : MascotMood.Idle, t);
     }
 
     // Path mini ala SVG pada grid 24x24: M = pindah, L = garis, C = kurva, Z = tutup
@@ -185,13 +187,34 @@ public static class DialogPainter
             cx, cy - r, cx + k, cx + r, cy - k, cy, cy + k, cy + r, cx - k, cx - r);
     }
 
+    static Color IconTone(string kind)
+    {
+        switch (kind)
+        {
+            case "sun":
+            case "coat":    return SkyTheme.SunWarn;
+            case "battery": return SkyTheme.MintGood;
+            case "temp":    return SkyTheme.CoralBad;
+            case "ram":     return SkyTheme.BlushAccent;
+            case "rain":
+            case "cpu":
+            case "disk":
+            case "folder":
+            case "clock":   return SkyTheme.BubbleMine;
+            default:        return SkyTheme.SkyTop;
+        }
+    }
+
     static void Icon(Graphics g, InfoLine line, float x, float y, int alpha)
     {
-        // Monokrom; warna hanya untuk peringatan
-        Color color = line.Icon == "coat" ? Color.FromArgb(alpha, 255, 196, 92)
-                                          : Color.FromArgb(alpha * 225 / 255, 255, 255, 255);
+        Color baseTone = IconTone(line.Icon);
+        Color color = SkyTheme.Alpha(alpha, baseTone);
 
-        using (Pen pen = new Pen(color, 1.7f))
+        // Lencana bulat lembut di belakang ikon
+        using (SolidBrush badge = new SolidBrush(SkyTheme.Alpha(alpha * 34 / 255, baseTone)))
+            g.FillEllipse(badge, x - 3.5f, y - 3.5f, 27f, 27f);
+
+        using (Pen pen = new Pen(color, 1.8f))
         {
             pen.StartCap = pen.EndCap = LineCap.Round;
             pen.LineJoin = LineJoin.Round;
@@ -279,7 +302,7 @@ public static class DialogPainter
                 g.DrawString(cut ? "..." : words[i], font, b, x + cursor,
                              y + (float)(1 - e) * 5, StringFormat.GenericTypographic);
             if (cut) return;
-            cursor += wordW + font.Size * 0.28f;
+            cursor += wordW + font.Size * 0.24f;
         }
     }
 
@@ -300,48 +323,29 @@ public static class DialogPainter
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
 
-            using (GraphicsPath card = Round(x * s, y * s, W * s, h * s, RADIUS * s))
-            {
-                // Bayangan, tidak ikut menggelapkan bagian dalam kaca
-                g.SetClip(card, CombineMode.Exclude);
-                for (int i = 14; i >= 1; i--)
-                    using (GraphicsPath p = Round((x - i) * s, (y - i + 6) * s, (W + 2 * i) * s, (h + 2 * i) * s, (RADIUS + i) * s))
-                    using (SolidBrush b = new SolidBrush(Color.FromArgb(5, 0, 0, 0)))
-                        g.FillPath(b, p);
-                g.ResetClip();
-
-                // Latar buram (posisinya tetap terhadap layar)
-                if (backdrop != null)
-                    using (TextureBrush glass = new TextureBrush(backdrop, WrapMode.Clamp))
-                        g.FillPath(glass, card);
-
-                using (SolidBrush tint = new SolidBrush(Color.FromArgb(backdrop != null ? 150 : 235, 38, 40, 52)))
-                    g.FillPath(tint, card);
-                using (LinearGradientBrush shine = new LinearGradientBrush(
-                           new RectangleF(x * s, y * s - 1, W * s, h * s + 2),
-                           Color.FromArgb(48, 255, 255, 255), Color.FromArgb(6, 255, 255, 255), 75f))
-                    g.FillPath(shine, card);
-                using (LinearGradientBrush edge = new LinearGradientBrush(
-                           new RectangleF(x * s - 1, y * s - 1, W * s + 2, h * s + 2),
-                           Color.FromArgb(140, 255, 255, 255), Color.FromArgb(35, 255, 255, 255), 60f))
-                using (Pen border = new Pen(edge, 1.2f * s))
-                    g.DrawPath(border, card);
-            }
+            // Kartu Sky-Cloud kartunis: pita langit biru cerah + awan putih + bibir 3D
+            SkyTheme.DrawSkyCard(g, x, y, W, h, RADIUS, s, backdrop, 84f);
 
             g.ScaleTransform(s, s);
 
-            using (Font small = new Font("Segoe UI Semibold", 12, GraphicsUnit.Pixel))
-            using (Font big = new Font("Segoe UI Semibold", 20, GraphicsUnit.Pixel))
-            using (Font body = new Font("Segoe UI", 14, GraphicsUnit.Pixel))
-            using (SolidBrush soft = new SolidBrush(Color.FromArgb(185, 255, 255, 255)))
+            using (Font small = SkyTheme.Text(11.5f, true))
+            using (Font big = SkyTheme.Title(19.5f))
+            using (Font body = SkyTheme.Text(13.8f, true))
+            using (SolidBrush headInk = new SolidBrush(Color.FromArgb(225, 28, 52, 84)))
             using (StringFormat right = new StringFormat())
             {
-                Avatar(g, x + 18, y + 16, t, t < audioMs);
-                g.DrawString(name, small, soft, x + 58, y + 23, StringFormat.GenericTypographic);
-                right.Alignment = StringAlignment.Far;
-                g.DrawString("now", small, soft, new RectangleF(x + W - 100, y + 23, 80, 20), right);
+                Avatar(g, x + 18, y + 14, t, t < audioMs);
+                g.DrawString(name, small, headInk, x + 56, y + 21, StringFormat.GenericTypographic);
 
-                Words(g, title, big, Color.White, x + 18, y + 58, W - 36, t - 250);
+                // Kapsul waktu "now" ala pil putih kecil di pojok kanan atas
+                using (GraphicsPath nowPill = SkyTheme.Round(x + W - 66, y + 17, 48, 22, 11))
+                using (SolidBrush nowBg = new SolidBrush(Color.FromArgb(215, 255, 255, 255)))
+                using (Pen nowRim = new Pen(SkyTheme.CloudBorder, 1.1f))
+                { g.FillPath(nowBg, nowPill); g.DrawPath(nowRim, nowPill); }
+                right.Alignment = StringAlignment.Center;
+                g.DrawString("now", small, headInk, new RectangleF(x + W - 66, y + 20, 48, 18), right);
+
+                Words(g, title, big, SkyTheme.Ink, x + 20, y + 56, W - 40, t - 220);
 
                 for (int i = 0; i < lines.Length; i++)
                 {
@@ -349,14 +353,25 @@ public static class DialogPainter
                     if (age <= 0) continue;
 
                     double e = EaseOut(age / 320);
-                    float rowX = x + 18 + (float)(1 - e) * 14, rowY = y + 96 + i * ROW;
-                    Icon(g, lines[i], rowX + 3, rowY + 4, (int)(255 * e));
-                    Words(g, lines[i].Text, body, Color.FromArgb(240, 255, 255, 255),
-                          rowX + 36, rowY + (lines[i].HasMeter ? 0 : 4), W - 72, age - 80);
+                    int rowAlpha = (int)(255 * e);
+                    float rowX = x + 16 + (float)(1 - e) * 14, rowY = y + 98 + i * ROW;
+
+                    // Kartu mini putih bersih per baris informasi
+                    using (GraphicsPath tile = SkyTheme.Round(rowX, rowY, W - 32, ROW - 6, 13f))
+                    using (SolidBrush tileBg = new SolidBrush(Color.FromArgb(rowAlpha * 235 / 255, 255, 255, 255)))
+                    using (Pen tileRim = new Pen(SkyTheme.Alpha(rowAlpha * 195 / 255, SkyTheme.CloudBorder), 1.1f))
+                    {
+                        g.FillPath(tileBg, tile);
+                        g.DrawPath(tileRim, tile);
+                    }
+
+                    Icon(g, lines[i], rowX + 11, rowY + 7, rowAlpha);
+                    Words(g, lines[i].Text, body, Color.FromArgb(rowAlpha, SkyTheme.Ink),
+                          rowX + 44, rowY + (lines[i].HasMeter ? 3 : 8), W - 92, age - 70);
                     if (lines[i].HasMeter)
                     {
-                        float fill = (float)(lines[i].Meter * EaseOut((age - 150) / 900));
-                        Bar(g, rowX + 36, rowY + 23, W - 90, 3.5f, fill, lines[i].Meter > 0.85f);
+                        float fill = (float)(lines[i].Meter * EaseOut((age - 140) / 860));
+                        Bar(g, rowX + 44, rowY + 24, W - 94, 5f, fill, lines[i].Meter > 0.85f);
                     }
                 }
             }
@@ -367,8 +382,8 @@ public static class DialogPainter
     static void Bar(Graphics g, float x, float y, float w, float h, float value, bool warn)
     {
         Bar(g, x, y, w, h, value,
-            warn ? Color.FromArgb(255, 196, 92) : Color.FromArgb(255, 110, 199),
-            warn ? Color.FromArgb(255, 122, 112) : Color.FromArgb(90, 200, 250));
+            warn ? SkyTheme.SunWarn : SkyTheme.SkyTop,
+            warn ? SkyTheme.CoralBad : SkyTheme.BubbleMine);
     }
 
     static Color Mix(Color a, Color b, double k)
@@ -380,7 +395,7 @@ public static class DialogPainter
     static void Bar(Graphics g, float x, float y, float w, float h, float value, Color from, Color to)
     {
         using (GraphicsPath track = Round(x, y, w, h, h / 2))
-        using (SolidBrush back = new SolidBrush(Color.FromArgb(45, 255, 255, 255)))
+        using (SolidBrush back = new SolidBrush(SkyTheme.CloudTint))
             g.FillPath(back, track);
 
         float filled = w * Math.Max(0, Math.Min(1, value));
@@ -399,9 +414,9 @@ public static class DialogPainter
     // Kartu pemutar: sampul, equalizer, dan progres yang berjalan
     public static Bitmap DrawMedia(string name, MediaInfo m, double t, int total, float s, Bitmap backdrop)
     {
-        Size size = CanvasSize(2, s);
+        Size size = MediaCanvasSize(s);
         Bitmap bmp = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppArgb);
-        float h = Height(2);
+        float h = 186;
 
         double left = total - t;
         float slide = (float)(SLIDE_X * (1 - Spring(t / OPEN_MS)));
@@ -414,35 +429,28 @@ public static class DialogPainter
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
 
+            // Dasar Sky-Cloud kartunis + semburat lembut warna dominan sampul album
+            SkyTheme.DrawSkyCard(g, x, y, W, h, RADIUS, s, backdrop, 76f);
             using (GraphicsPath card = Round(x * s, y * s, W * s, h * s, RADIUS * s))
+            using (LinearGradientBrush wash = new LinearGradientBrush(
+                       new RectangleF(x * s - 1, y * s - 1, W * s + 2, h * s + 2),
+                       SkyTheme.Alpha(56, m.Accent), SkyTheme.Alpha(10, m.Accent2), 30f))
+            using (Pen tintBorder = new Pen(SkyTheme.Mix(SkyTheme.CloudBorder, m.Accent, 0.35), 1.6f * s))
             {
-                g.SetClip(card, CombineMode.Exclude);
-                for (int i = 14; i >= 1; i--)
-                    using (GraphicsPath p = Round((x - i) * s, (y - i + 6) * s, (W + 2 * i) * s, (h + 2 * i) * s, (RADIUS + i) * s))
-                    using (SolidBrush b = new SolidBrush(Color.FromArgb(5, 0, 0, 0)))
-                        g.FillPath(b, p);
-                g.ResetClip();
-
-                if (backdrop != null)
-                    using (TextureBrush glass = new TextureBrush(backdrop, WrapMode.Clamp))
-                        g.FillPath(glass, card);
-                Color deep = Mix(Color.FromArgb(22, 22, 30), m.Accent, 0.22);
-                using (SolidBrush tint = new SolidBrush(Color.FromArgb(backdrop != null ? 185 : 245, deep)))
-                    g.FillPath(tint, card);
-                using (LinearGradientBrush glow = new LinearGradientBrush(
-                           new RectangleF(x * s - 1, y * s - 1, W * s + 2, h * s + 2),
-                           Color.FromArgb(75, m.Accent), Color.FromArgb(0, m.Accent), 25f))
-                    g.FillPath(glow, card);
-                using (Pen border = new Pen(Color.FromArgb(110, m.Accent), 1.2f * s))
-                    g.DrawPath(border, card);
+                g.FillPath(wash, card);
+                g.DrawPath(tintBorder, card);
             }
 
             g.ScaleTransform(s, s);
-            double pop = EaseOut(t / 500);
+            double pop = EaseOut(t / 460);
 
-            // Sampul album; tanpa sampul pakai gradasi Friday
-            float art = 96, ax = x + 18, ay = y + 18 + (float)(1 - pop) * 8;
-            using (GraphicsPath frame = Round(ax, ay, art, art, 14))
+            // Sampul album berbingkai putih chubby + bibir 3D
+            float art = 102, ax = x + 18, ay = y + 20 + (float)(1 - pop) * 8;
+            using (GraphicsPath artShadow = Round(ax, ay + 2.5f, art, art, 18))
+            using (SolidBrush sb = new SolidBrush(SkyTheme.Alpha(120, SkyTheme.CloudLip)))
+                g.FillPath(sb, artShadow);
+
+            using (GraphicsPath frame = Round(ax, ay, art, art, 18))
             {
                 if (m.Art != null)
                 {
@@ -452,107 +460,170 @@ public static class DialogPainter
                     g.Restore(state);
                 }
                 else
+                {
                     using (LinearGradientBrush fill = new LinearGradientBrush(new RectangleF(ax, ay, art, art),
-                               Color.FromArgb(255, 110, 199), Color.FromArgb(90, 200, 250), 45f))
+                               SkyTheme.SkyTop, SkyTheme.BlushAccent, 45f))
                         g.FillPath(fill, frame);
+                    MascotAvatar.Draw(g, ax + art / 2f, ay + art / 2f + 3f, 26f,
+                                      m.Playing ? MascotMood.Happy : MascotMood.Sleepy, t);
+                }
+                using (Pen rim = new Pen(Color.White, 2.2f))
+                    g.DrawPath(rim, frame);
             }
 
             float tx = ax + art + 16, room = x + W - 18 - tx;
-            using (Font small = new Font("Segoe UI Semibold", 11, GraphicsUnit.Pixel))
-            using (Font big = new Font("Segoe UI Semibold", 18, GraphicsUnit.Pixel))
-            using (Font body = new Font("Segoe UI", 13, GraphicsUnit.Pixel))
-            using (SolidBrush soft = new SolidBrush(Color.FromArgb(170, 255, 255, 255)))
+            using (Font small = SkyTheme.Text(11f, true))
+            using (Font big = SkyTheme.Title(18f))
+            using (Font body = SkyTheme.Text(13.5f, true))
+            using (SolidBrush muted = new SolidBrush(SkyTheme.InkMuted))
             {
-                g.DrawString(name + (m.Playing ? "  \u00B7  NOW PLAYING" : "  \u00B7  PAUSED"), small, soft,
-                             tx, y + 22, StringFormat.GenericTypographic);
-                Words(g, m.Title, big, Color.White, tx, y + 41, room, t - 150);
-                Words(g, m.Artist, body, Color.FromArgb(190, 255, 255, 255), tx, y + 68, room, t - 300);
+                // Pil status NOW PLAYING / PAUSED
+                string tag = m.Playing ? "NOW PLAYING" : "PAUSED";
+                float tagW = g.MeasureString(tag, small).Width + 22f;
+                using (GraphicsPath pill = SkyTheme.Round(tx, y + 19, tagW, 21f, 10.5f))
+                using (SolidBrush pb = new SolidBrush(Color.FromArgb(225, 255, 255, 255)))
+                using (Pen pr = new Pen(SkyTheme.Mix(SkyTheme.CloudBorder, m.Accent, 0.4), 1.1f))
+                { g.FillPath(pb, pill); g.DrawPath(pr, pill); }
 
-                // Equalizer: tiap batang punya irama sendiri
-                for (int i = 0; i < 22; i++)
+                using (SolidBrush dot = new SolidBrush(m.Playing ? SkyTheme.MintGood : SkyTheme.SunWarn))
+                    g.FillEllipse(dot, tx + 8f, y + 26f, 6.5f, 6.5f);
+                using (SolidBrush tb = new SolidBrush(SkyTheme.Ink))
+                    g.DrawString(tag, small, tb, tx + 18f, y + 22f, StringFormat.GenericTypographic);
+
+                Words(g, m.Title, big, SkyTheme.Ink, tx, y + 46, room, t - 140);
+                Words(g, m.Artist, body, SkyTheme.InkMuted, tx, y + 73, room, t - 260);
+
+                // Equalizer kapsul membal mengikuti warna sampul
+                for (int i = 0; i < 20; i++)
                 {
                     double wave = Math.Abs(Math.Sin(t / (150.0 + i % 5 * 37) + i * 0.9)) * 0.65 +
                                   Math.Abs(Math.Sin(t / 310.0 + i * 0.37)) * 0.35;
-                    float bar = m.Playing ? (float)(3 + 19 * wave * pop) : 3;
-                    using (GraphicsPath p = Round(tx + i * 9.5f, y + 113 - bar, 4.5f, bar, 2.2f))
-                    using (SolidBrush ink = new SolidBrush(Color.FromArgb(235, Mix(m.Accent, m.Accent2, i / 21.0))))
+                    float bar = m.Playing ? (float)(4 + 20 * wave * pop) : 4f;
+                    using (GraphicsPath p = Round(tx + i * 10.5f, y + 122 - bar, 5.2f, bar, 2.6f))
+                    using (SolidBrush ink = new SolidBrush(Mix(m.Accent, m.Accent2, i / 19.0)))
                         g.FillPath(ink, p);
                 }
 
                 if (m.Duration > 0)
                 {
                     double now = Math.Min(m.Duration, m.Position + (m.Playing ? t / 1000.0 : 0));
-                    Bar(g, x + 18, y + 134, W - 36, 4, (float)(now / m.Duration), m.Accent, m.Accent2);
-                    g.DrawString(Clock(now), small, soft, x + 18, y + 146, StringFormat.GenericTypographic);
+                    Bar(g, x + 18, y + 148, W - 36, 6f, (float)(now / m.Duration), m.Accent, m.Accent2);
+                    g.DrawString(Clock(now), small, muted, x + 18, y + 161, StringFormat.GenericTypographic);
                     string end = Clock(m.Duration);
                     float wide = g.MeasureString(end, small, 200, StringFormat.GenericTypographic).Width;
-                    g.DrawString(end, small, soft, x + W - 18 - wide, y + 146, StringFormat.GenericTypographic);
+                    g.DrawString(end, small, muted, x + W - 18 - wide, y + 161, StringFormat.GenericTypographic);
                 }
             }
         }
         return bmp;
     }
 
-    // ---------- ORB: 0 diam, 1 mendengar, 2 berpikir, 3 bicara ----------
-    public const int ORB = 76;
+    // ---------- ORB MASKOT INTERAKTIF: 0 diam, 1 mendengar, 2 berpikir, 3 bicara, 4 senang, 5 mengantuk ----------
+    public const int ORB = 92;
 
-    public static Bitmap Orb(int state, double t, float s, float left, bool alert)
+    public static Bitmap Orb(int state, double t, float s, float left, bool alert,
+                             float lookX = 0f, float lookY = 0f, bool hover = false,
+                             double clickAgeMs = -1, float voiceLevel = 0f)
     {
         Bitmap bmp = new Bitmap((int)(ORB * s), (int)(ORB * s), PixelFormat.Format32bppArgb);
         using (Graphics g = Graphics.FromImage(bmp))
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.ScaleTransform(s, s);
             float c = ORB / 2f;
-            Color a = state == 2 ? Color.FromArgb(255, 196, 92) : Color.FromArgb(255, 110, 199);
-            Color b = state == 3 ? Color.FromArgb(120, 255, 200) : Color.FromArgb(90, 200, 250);
-            if (alert && state == 0) { a = Color.FromArgb(255, 122, 112); b = Color.FromArgb(255, 80, 80); }
 
-            double beat = state == 1 ? Math.Abs(Math.Sin(t / 230))
-                        : state == 3 ? Math.Abs(Math.Sin(t / 130) * Math.Sin(t / 310))
-                        : 0.5 + 0.5 * Math.Sin(t / 1100);
-            float r = 17 + (float)(state == 0 ? beat : beat * 6);
+            MascotMood mood = state == 1 ? MascotMood.Listening
+                            : state == 2 ? MascotMood.Thinking
+                            : state == 3 ? MascotMood.Speaking
+                            : state == 4 ? MascotMood.Happy
+                            : state == 5 ? MascotMood.Sleepy
+                            : alert      ? MascotMood.Worried
+                            : MascotMood.Idle;
 
-            for (int i = 9; i >= 1; i--)      // cahaya
-                using (SolidBrush glow = new SolidBrush(Color.FromArgb(state == 0 ? 3 : 8, i % 2 == 0 ? a : b)))
-                    g.FillEllipse(glow, c - r - i * 1.5f, c - r - i * 1.5f, (r + i * 1.5f) * 2, (r + i * 1.5f) * 2);
+            Color ringColor = mood == MascotMood.Worried   ? SkyTheme.CoralBad
+                            : mood == MascotMood.Thinking  ? SkyTheme.SunWarn
+                            : mood == MascotMood.Listening ? SkyTheme.BubbleMine
+                            : mood == MascotMood.Speaking  ? SkyTheme.MintGood
+                            : mood == MascotMood.Happy     ? SkyTheme.MintGood
+                            : SkyTheme.SkyTop;
 
-            using (SolidBrush dark = new SolidBrush(Color.FromArgb(state == 0 ? 150 : 215, 20, 20, 30)))
-                g.FillEllipse(dark, c - r, c - r, r * 2, r * 2);
+            float hoverScale = hover ? 1.07f : 1.0f;
+            float sx, sy;
+            SkyMotion.Squash(clickAgeMs, out sx, out sy);
 
-            RectangleF ring = new RectangleF(c - r + 2, c - r + 2, r * 2 - 4, r * 2 - 4);
-            using (LinearGradientBrush ink = new LinearGradientBrush(new RectangleF(c - r, c - r, r * 2, r * 2),
-                       Color.FromArgb(state == 0 ? 160 : 255, a), Color.FromArgb(state == 0 ? 160 : 255, b), 45f))
-            using (Pen pen = new Pen(ink, 2.4f))
+            double beat = state == 1 ? (0.45 + 0.55 * Math.Max(voiceLevel, Math.Abs(Math.Sin(t / 200.0))))
+                        : state == 3 ? (0.40 + 0.60 * Math.Max(voiceLevel, Math.Abs(Math.Sin(t / 130.0) * Math.Sin(t / 290.0))))
+                        : 0.5 + 0.5 * Math.Sin(t / 1050.0);
+            float plateR = (26.5f + (float)(state == 0 ? beat * 0.9 : beat * 3.2)) * hoverScale;
+
+            // Bayangan lembut di bawah medali langit
+            using (GraphicsPath platePath = SkyTheme.Round((c - plateR) * s, (c - plateR) * s, plateR * 2 * s, plateR * 2 * s, plateR * s))
+                SkyTheme.DrawShadow(g, platePath, c - plateR, c - plateR, plateR * 2, plateR * 2, plateR, s, 8, 4f);
+
+            g.ScaleTransform(s, s);
+
+            // Aura lembut saat aktif atau di-hover
+            if (state != 0 || hover || alert)
             {
-                pen.StartCap = pen.EndCap = LineCap.Round;
-                if (state == 2) g.DrawArc(pen, ring, (float)(t / 3 % 360), 250);
-                else g.DrawEllipse(pen, ring);
-            }
-
-            if (left >= 0)      // sisa waktu timer, menyusut searah jarum jam
-            {
-                RectangleF outer = new RectangleF(c - 30, c - 30, 60, 60);
-                using (Pen track = new Pen(Color.FromArgb(55, 255, 255, 255), 3f))
-                    g.DrawEllipse(track, outer);
-                using (Pen remain = new Pen(Color.FromArgb(235, 90, 200, 250), 3f))
+                for (int i = 5; i >= 1; i--)
                 {
-                    remain.StartCap = remain.EndCap = LineCap.Round;
-                    g.DrawArc(remain, outer, -90, Math.Max(1f, 360 * left));
+                    float gr = plateR + i * 2.1f;
+                    using (SolidBrush glow = new SolidBrush(SkyTheme.Alpha(state == 0 ? 10 : 18, ringColor)))
+                        g.FillEllipse(glow, c - gr, c - gr, gr * 2, gr * 2);
                 }
             }
 
-            float core = state == 0 ? 4.5f : 4.5f + (float)beat * 4;
-            using (SolidBrush white = new SolidBrush(Color.FromArgb(state == 0 ? 190 : 255, 255, 255, 255)))
-                g.FillEllipse(white, c - core, c - core, core * 2, core * 2);
+            // Medali langit bulat ber-bibir 3D tempat maskot duduk
+            using (SolidBrush lip = new SolidBrush(SkyTheme.Mix(SkyTheme.CloudLip, ringColor, 0.25)))
+                g.FillEllipse(lip, c - plateR, c - plateR + 2.2f, plateR * 2, plateR * 2);
+
+            RectangleF plate = new RectangleF(c - plateR, c - plateR, plateR * 2, plateR * 2);
+            using (LinearGradientBrush sky = new LinearGradientBrush(plate,
+                       SkyTheme.Mix(SkyTheme.SkyTop, ringColor, state == 0 ? 0.0 : 0.28),
+                       SkyTheme.CloudBottom, 75f))
+                g.FillEllipse(sky, plate);
+
+            using (Pen rimWhite = new Pen(Color.FromArgb(225, 255, 255, 255), 2.0f))
+                g.DrawEllipse(rimWhite, c - plateR + 1.2f, c - plateR + 1.2f, plateR * 2 - 2.4f, plateR * 2 - 2.4f);
+
+            // Cincin status luar (berputar saat berpikir)
+            RectangleF statusRing = new RectangleF(c - plateR, c - plateR, plateR * 2, plateR * 2);
+            using (Pen ringPen = new Pen(SkyTheme.Alpha(state == 0 && !hover ? 170 : 245, ringColor), state == 0 ? 1.8f : 2.5f))
+            {
+                ringPen.StartCap = ringPen.EndCap = LineCap.Round;
+                if (state == 2) g.DrawArc(ringPen, statusRing, (float)(t / 3.0 % 360.0), 235f);
+                else g.DrawEllipse(ringPen, statusRing);
+            }
+
+            if (left >= 0)      // cincin hitung mundur fokus
+            {
+                float cr = plateR + 5.5f;
+                RectangleF outer = new RectangleF(c - cr, c - cr, cr * 2, cr * 2);
+                using (Pen track = new Pen(SkyTheme.Alpha(110, SkyTheme.CloudBorder), 3.2f))
+                    g.DrawEllipse(track, outer);
+                using (Pen remain = new Pen(SkyTheme.BubbleMine, 3.2f))
+                {
+                    remain.StartCap = remain.EndCap = LineCap.Round;
+                    g.DrawArc(remain, outer, -90, Math.Max(2f, 360f * left));
+                }
+            }
+
+            // Karakter maskot ekspresif di tengah medali
+            MascotAvatar.Draw(g, c, c + 1.5f, 18.5f * hoverScale, mood, t, lookX, lookY, voiceLevel, sx, sy);
+
+            // Bintang kecil pojok saat hover (isyarat bisa diklik)
+            if (hover && state == 0)
+                SkyTheme.DrawSparkle(g, c + plateR * 0.72f, c - plateR * 0.70f, 4.6f, SkyTheme.SunWarn, (float)(t / 14.0 % 360.0));
+
+            // Riak klik & partikel bintang ✦
+            SkyMotion.DrawEffects(g, t);
         }
         return bmp;
     }
 
-    // ---------- TOAST: kapsul kaca dengan ikon garis ----------
-    const int TOAST_H = 48, TOAST_PAD = 18;
+    // ---------- TOAST: kapsul putih awan ala Sky-Cloud dengan lencana ikon & spring pop ----------
+    const int TOAST_H = 50, TOAST_PAD = 22;
 
-    static Font ToastFont() { return new Font("Segoe UI Semibold", 14, GraphicsUnit.Pixel); }
+    static Font ToastFont() { return SkyTheme.Text(14.5f, true); }
 
     static float TextWidth(string text)
     {
@@ -564,7 +635,7 @@ public static class DialogPainter
 
     public static Size ToastSize(string title, float s)
     {
-        float w = 52 + TextWidth(title) + 24;
+        float w = 56 + TextWidth(title) + 26;
         return new Size((int)Math.Ceiling((w + TOAST_PAD * 2) * s), (int)((TOAST_H + TOAST_PAD * 2) * s));
     }
 
@@ -594,60 +665,63 @@ public static class DialogPainter
     {
         Size size = ToastSize(title, s);
         Bitmap bmp = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppArgb);
-        float x = TOAST_PAD, y = TOAST_PAD, h = TOAST_H, w = 52 + TextWidth(title) + 24;
+        float x = TOAST_PAD, y = TOAST_PAD, h = TOAST_H, w = 56 + TextWidth(title) + 26;
+        Color tone = SkyTheme.ResolveAccent(accent);
 
-        // Monokrom; warna hanya untuk peringatan
-        bool red = accent.R > 200 && accent.G < 100 && accent.B < 100;
-        bool amber = accent.R > 200 && accent.G > 100 && accent.G < 200 && accent.B < 100;
-        Color ink = red ? Color.FromArgb(255, 122, 112) : amber ? Color.FromArgb(255, 196, 92)
-                        : Color.FromArgb(235, 255, 255, 255);
+        // Skala membal saat kapsul muncul (0.86 -> 1.05 -> 1.00)
+        float pop = SkyMotion.PopScale(t, 240.0);
+        float cx = (x + w / 2f) * s, cy = (y + h / 2f) * s;
 
         using (Graphics g = Graphics.FromImage(bmp))
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
 
-            using (GraphicsPath card = Round(x * s, y * s, w * s, h * s, h / 2 * s))
-            {
-                g.SetClip(card, CombineMode.Exclude);
-                for (int i = 12; i >= 1; i--)
-                    using (GraphicsPath p = Round((x - i) * s, (y - i + 5) * s, (w + 2 * i) * s, (h + 2 * i) * s, (h / 2 + i) * s))
-                    using (SolidBrush b = new SolidBrush(Color.FromArgb(5, 0, 0, 0)))
-                        g.FillPath(b, p);
-                g.ResetClip();
+            g.TranslateTransform(cx, cy);
+            g.ScaleTransform(pop, pop);
+            g.TranslateTransform(-cx, -cy);
 
-                if (backdrop != null)
-                    using (TextureBrush glass = new TextureBrush(backdrop, WrapMode.Clamp))
-                        g.FillPath(glass, card);
-                using (SolidBrush tint = new SolidBrush(Color.FromArgb(backdrop != null ? 165 : 235, 38, 40, 52)))
-                    g.FillPath(tint, card);
-                using (LinearGradientBrush shine = new LinearGradientBrush(
-                           new RectangleF(x * s, y * s - 1, w * s, h * s + 2),
-                           Color.FromArgb(40, 255, 255, 255), Color.FromArgb(5, 255, 255, 255), 75f))
-                    g.FillPath(shine, card);
-                using (Pen border = new Pen(Color.FromArgb(70, 255, 255, 255), s))
-                    g.DrawPath(border, card);
-            }
+            SkyTheme.DrawPill(g, x, y, w, h, s, backdrop, tone);
 
             g.ScaleTransform(s, s);
 
             if (title.StartsWith("Listening"))
-                Avatar(g, x + 10, y + 9, t, true);
+            {
+                MascotAvatar.Draw(g, x + 26f, y + 25f, 15.5f, MascotMood.Listening, t);
+            }
             else
-                using (Pen pen = new Pen(ink, 1.7f))
+            {
+                // Lencana bulat lembut berwarna aksen di sisi kiri kapsul
+                using (SolidBrush badge = new SolidBrush(SkyTheme.Alpha(38, tone)))
+                    g.FillEllipse(badge, x + 10, y + 9, 32, 32);
+                using (Pen badgeRim = new Pen(SkyTheme.Alpha(95, tone), 1.2f))
+                    g.DrawEllipse(badgeRim, x + 10, y + 9, 32, 32);
+
+                using (Pen pen = new Pen(tone, 1.9f))
                 {
                     pen.StartCap = pen.EndCap = LineCap.Round;
                     pen.LineJoin = LineJoin.Round;
                     GraphicsState state = g.Save();
-                    g.TranslateTransform(x + 19, y + 14);
-                    g.ScaleTransform(20f / 24f, 20f / 24f);
+                    g.TranslateTransform(x + 17f, y + 16f);
+                    g.ScaleTransform(18f / 24f, 18f / 24f);
                     Stroke(g, pen, ToastIcon(title));
                     g.Restore(state);
                 }
+            }
 
+            // Teks navy tegas khas referensi Sky-Cloud
             using (Font font = ToastFont())
-            using (SolidBrush white = new SolidBrush(Color.FromArgb(245, 255, 255, 255)))
-                g.DrawString(title, font, white, x + 52, y + 15, StringFormat.GenericTypographic);
+            using (SolidBrush ink = new SolidBrush(SkyTheme.Ink))
+                g.DrawString(title, font, ink, x + 54, y + 15.5f, StringFormat.GenericTypographic);
+
+            // Bintang kecil untuk notifikasi sukses/ready
+            if ((title.Contains("ready") || title.StartsWith("Heard") || title.EndsWith(" on") || title.Contains("aktif")) && t < 560)
+            {
+                float sp = (float)SkyMotion.EaseOutCubic(t / 520.0);
+                int a = (int)(230 * (1f - sp));
+                SkyTheme.DrawSparkle(g, x + 26f + sp * 18f, y + 8f - sp * 8f, 4.5f * (1.1f - sp * 0.5f), SkyTheme.Alpha(a, tone), sp * 55f);
+                SkyTheme.DrawSparkle(g, x + 12f - sp * 10f, y + 14f - sp * 9f, 3.6f * (1.1f - sp * 0.5f), SkyTheme.Alpha(a, SkyTheme.SunWarn), -sp * 45f);
+            }
         }
         return bmp;
     }

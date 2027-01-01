@@ -9,9 +9,26 @@ EXE = os.path.join(ROOT, "FridaySettings.exe")
 
 def test_native_settings_source_has_required_pages():
     text = open(SRC, encoding="utf-8").read()
-    for page in ("General", "Listening", "Conversation", "Appearance", "Behavior",
+    for page in ("Personality", "Voice", "Memory",
+                 "General", "Listening", "Conversation", "Appearance", "Behavior",
                  "Apps & folders", "Schedule", "Data", "Diagnostics", "Advanced"):
         assert 'AddPage("%s"' % page in text
+
+
+def test_studio_helper_persona_and_memory(tmp_path):
+    import sys
+    sys.path.insert(0, ROOT)
+    import friday_voice_preview as helper
+
+    md = helper.build_persona_markdown("Friday", "Haru", "empatik", 85, 50, 25, 20, ["Jangan puitis."])
+    assert "Namamu Friday." in md and "Haru" in md and "Jangan puitis." in md
+
+    mem_file = str(tmp_path / "chat.json")
+    added = helper.add_memory("semantik", "Kuliah jurusan Informatika", mem_file)
+    assert added["ok"] and added["added"] and len(added["facts"]) == 1
+    fid = added["facts"][0]["id"]
+    after = helper.delete_memory(fid, mem_file)
+    assert after["ok"] and after["facts"] == []
 
 
 def test_native_settings_preserves_backup_and_atomic_write():

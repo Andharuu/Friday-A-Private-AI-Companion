@@ -76,15 +76,10 @@ public partial class ClipboardOverlay
         if (chatting) ChatStatus(on ? "Mode ketik, mic mati" : "");
     }
 
-    // Teks diproses Python dengan aturan yang sama seperti suara
+    // Teks diproses Python dengan aturan yang sama seperti suara; kalau masih warming up, antrekan otomatis
     void SubmitTyped(string text, string[] files)
     {
         lastTyped = text;
-        if (!earsReady || ears == null || ears.HasExited)
-        {
-            DisplayMessage("Ears not ready", Color.FromArgb(255, 159, 10));
-            return;
-        }
         string folder = Path.GetDirectoryName(voiceDir);
         try
         {
@@ -92,6 +87,16 @@ public partial class ClipboardOverlay
             File.WriteAllText(Path.Combine(folder, "friday_type.txt"), text);
         }
         catch (IOException e) { Log("ketik: " + e.Message); return; }
+
+        if (!earsReady || ears == null || ears.HasExited)
+        {
+            bool restarted = WakeEarsIfDead();
+            DisplayMessage(restartingMessage(restarted), Color.FromArgb(255, 159, 10));
+            // Kirim sinyal otomatis begitu telinga selesai menyala (1-2 detik untuk Vosk)
+            Later(2200, () => { if (earsReady && pttSignal != null) pttSignal.Set(); });
+            Later(4500, () => { if (earsReady && pttSignal != null && File.Exists(Path.Combine(folder, "friday_type.txt"))) pttSignal.Set(); });
+            return;
+        }
         pttSignal.Set();
     }
 }

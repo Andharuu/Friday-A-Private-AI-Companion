@@ -1,16 +1,61 @@
 """Lampiran (gambar, PDF, Word, teks) dan pengetahuan Friday (folder knowledge/)."""
 import base64
+import ctypes
 import glob
 import html
+import json
 import math
 import os
 import re
+import time
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 KNOWLEDGE = os.path.join(HERE, "knowledge")
 IMAGES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
 LIMIT = 6000        # karakter per file, supaya muat di konteks model
+
+
+def settings():
+    """config.json dibaca ulang tiap kali (murah), jadi perubahan dari Settings langsung berlaku."""
+    try:
+        with open(os.path.join(HERE, "config.json"), encoding="utf-8-sig") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def flag(value, default=True):
+    """true/false dari config yang bisa berupa bool atau teks "true"/"false"."""
+    if value is None:
+        return default
+    return str(value).strip().lower() not in ("false", "0", "no", "off", "")
+
+
+def stamp():
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def private(text):
+    """Isi obrolan untuk log; disembunyikan kalau "log_chat": false."""
+    return text if flag(settings().get("log_chat")) else "<%d karakter>" % len(text)
+
+
+def free_ram():
+    """(sisa GB, total GB) dari Windows; None di sistem lain atau kalau gagal."""
+    class Status(ctypes.Structure):
+        _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + \
+                   [(name, ctypes.c_ulonglong) for name in
+                    ("total", "free", "page_total", "page_free", "virtual_total", "virtual_free", "extended")]
+    try:
+        status = Status()
+        status.length = ctypes.sizeof(Status)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return None
+        return status.free / 2 ** 30, status.total / 2 ** 30
+    except (AttributeError, OSError):
+        return None
 
 
 def read_attachment(path):

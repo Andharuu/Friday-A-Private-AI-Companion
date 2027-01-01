@@ -23,7 +23,7 @@ public partial class ClipboardOverlay
             greetTimer.Stop();
             watchdog.Stop(); proactiveTimer.Stop(); watchTimer.Stop(); reminderTimer.Stop();
             statusTimer.Stop(); countdown.Stop(); orbTimer.Stop(); listenTimeout.Stop();
-            focus = false; listening = false; thinking = false; chatting = false;
+            focus = false; listening = false; thinking = false; chatting = false; chatStandby = false;
             pending = null; afterSpeech = null; answerId++;
             mciSendString("close jarvis", null, 0, IntPtr.Zero);
             voice.SpeakAsyncCancelAll();
@@ -56,6 +56,7 @@ public partial class ClipboardOverlay
     {
         if (Setting("talk_close", "true").ToLowerInvariant() == "true") CloseApps();
         chatting = true;
+        chatStandby = false;
         OpenChatWindow();
         ChatStatus("Memuat model...");
         Notify("Mode bicara aktif", Color.FromArgb(50, 255, 126));

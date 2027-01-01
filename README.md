@@ -26,8 +26,8 @@ pipeline is written in Python.
 | Windows 11, PowerShell 5.1 | The overlay is compiled from `src/` at startup |
 | Python 3.10 to 3.12 recommended | Must be on `PATH` as `python`. Check that wheels exist for `vosk`, `ctranslate2` and `winrt-*` before using a newer version |
 | Microphone | |
-| [Ollama](https://ollama.com) | Talk mode only. Models: `llama3:8b` for chat, `gemma3:4b` for images |
-| RAM | Roughly 1.5 GB for voice commands. Talk mode with `llama3:8b` needs about 6 GB more |
+| [Ollama](https://ollama.com) | Talk mode only. Recommended chat model: `aisingapore/Llama-SEA-LION-v3-8B-IT:q4_k_m` (trained for Indonesian); `gemma3:4b` for images |
+| RAM | Roughly 1.5 GB for voice commands. Talk mode with an 8B model needs about 5-6 GB more; Friday warns when free RAM drops below 2 GB |
 | Disk | Several GB for models (Vosk, Whisper `small.en` and `small`, Supertonic, Ollama) |
 
 ## Install
@@ -39,10 +39,10 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 The script installs the Python packages, creates `config.json` from `config.example.json`,
 downloads the Vosk and Whisper models, and adds a Startup shortcut (`-NoStartup` skips it).
 
-For talk mode, also run:
+For talk mode, also run (and make sure `chat_model` in `config.json` matches):
 
 ```powershell
-ollama pull llama3:8b
+ollama pull aisingapore/Llama-SEA-LION-v3-8B-IT:q4_k_m
 ollama pull gemma3:4b
 ```
 
@@ -116,9 +116,12 @@ Deadlines are stored in `tugas.txt` as `2026-12-30 | Report`. Notes go to `catat
 | `FridaySettings.exe` | Native Windows settings app |
 | `settings/FridaySettings.cs` | Settings app source; rebuild with `build-settings.ps1` |
 | `friday_doctor.py` | Installation and config diagnostics |
-| `friday_chat.py` | Talk mode loop with Ollama |
+| `friday_chat.py` | Talk mode loop with Ollama, standby, memory extraction |
+| `friday_memory.py` | Conversation history (`memory/chat.json`) and local SQLite memory (`memory/friday.db`) |
 | `friday_media.py` | Spotify and YouTube actions, volume check |
-| `friday_files.py` | Attachment reading and note retrieval |
+| `friday_files.py` | Attachment reading, note retrieval, config and RAM helpers |
+| `coba.py`, `pancingan.py` | Terminal chat for collecting fine-tuning datasets (`memory/dataset.jsonl`) across balanced topic categories |
+| `uji_model.py` | Multi-scenario benchmark to compare Ollama models |
 | `spotify-autoplay/` | Browser extension that presses play |
 | `knowledge/` | `friday.md` is the persona. Other `.md` and `.txt` files are searched for answers |
 | `tests/` | pytest suite |
@@ -163,5 +166,6 @@ the laptop:
 - Search requests to YouTube and Spotify when you ask for music.
 - Model downloads (Hugging Face, Vosk, Ollama) on first use.
 
-`friday.log` stores a plain-text transcript of what you said. It is excluded from git. Delete
-it whenever you like. It is truncated automatically once it passes 1 MB.
+`friday.log` stores timestamped diagnostics and, by default, a plain-text transcript of talk
+mode. Set `"log_chat": false` in `config.json` to redact conversation text from the log. It is
+excluded from git, rotated to `friday.log.1` once it passes 1 MB, and safe to delete anytime.

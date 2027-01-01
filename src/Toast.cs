@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -138,8 +138,10 @@ public partial class ClipboardOverlay
         statusTimer.Tick += (s, e) => CheckStatus();
         statusTimer.Start();
 
-        greetTimer.Interval = 8000;   // beri waktu Wi-Fi tersambung
-        greetTimer.Tick += (s, e) => { greetTimer.Stop(); Greet(); StartOrb(); StartEars(); };
+        StartOrb();
+        StartEars();                // langsung siapkan telinga sejak detik ke-0 tanpa menunggu sapaan cuaca
+        greetTimer.Interval = 8000; // beri waktu Wi-Fi tersambung untuk cuaca briefing
+        greetTimer.Tick += (s, e) => { greetTimer.Stop(); Greet(); };
         greetTimer.Start();
 
         agentSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "ClipboardOverlay_AgentDone");
@@ -273,7 +275,8 @@ public partial class ClipboardOverlay
         Rectangle area = Screen.FromHandle(GetForegroundWindow()).WorkingArea;
         baseX = area.Right - DialogPainter.CardRight(scale) - (int)(16 * scale);
         baseY = area.Top + (int)(16 * scale) - DialogPainter.CardTop(scale);
-        CaptureBackdrop(DialogPainter.CanvasSize(lines.Length, scale));
+        CaptureBackdrop(media != null ? DialogPainter.MediaCanvasSize(scale)
+                                      : DialogPainter.CanvasSize(lines.Length, scale));
 
         BuildDialog(0);
         Present();
@@ -291,7 +294,8 @@ public partial class ClipboardOverlay
             return;
         }
 
-        if (toastTitle.StartsWith("Listening")) BuildToast(t);     // orb berdenyut
+        bool livelyToast = t < 580 || toastTitle.StartsWith("Listening");
+        if (livelyToast) BuildToast(t);     // spring pop kapsul, kilau bintang, dan maskot mendengar
 
         if (t < FADE_IN_MS)
         {
@@ -483,6 +487,7 @@ public partial class ClipboardOverlay
         reminderTimer.Stop();
         watchTimer.Stop();
         orbTimer.Stop();
+        if (orbMenu != null && !orbMenu.IsDisposed) orbMenu.Dispose();
         if (orb != null) orb.Dispose();
         if (ears != null && !ears.HasExited) ears.Kill();
         RemoveClipboardFormatListener(Handle);

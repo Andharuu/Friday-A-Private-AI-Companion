@@ -8,6 +8,7 @@ import pytest
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import friday_chat as chat
+import friday_ears as ears
 import friday_files as files
 import friday_media as media
 
@@ -106,3 +107,34 @@ def test_retrieve_skips_unreadable_file(tmp_path, monkeypatch):
 
     monkeypatch.setattr("builtins.open", flaky)
     assert files.retrieve("ujian matematika") == ["jadwal ujian matematika hari senin"]
+
+
+# ---------- live voice meter & streaming record ----------
+def test_voice_meter_and_record_progress():
+    np = pytest.importorskip("numpy")
+    import queue as q
+    import struct
+
+    t = np.arange(1600, dtype=np.float32) / 16000.0
+    tone = (np.sin(2 * np.pi * 440 * t) * 14000).astype(np.int16)
+    rms, bands = ears.spectrum_bands(tone, np)
+    assert 0.2 < rms <= 1.0 and len(bands) == 12 and max(bands) > 0.1
+
+    meter = ears.VoiceMeter(tag="Friday_VoiceMeter_Test")
+    meter.write(2, rms, bands)
+    raw = bytes(meter.buf[:64]) if meter.buf is not None else bytes(meter.raw)
+    tick, state, read_rms, *read_bands = struct.unpack(ears.VoiceMeter.FMT, raw)
+    assert tick == 1 and state == 2 and abs(read_rms - rms) < 1e-4 and len(read_bands) == 12
+
+    audio = q.Queue()
+    for _ in range(12):
+        audio.put(tone.tobytes())
+    silence = np.zeros(1600, dtype=np.int16).tobytes()
+    for _ in range(10):
+        audio.put(silence)
+
+    progress_calls = []
+    sound = ears.record(audio, np, floor=50.0, longest=30, pause=4,
+                        meter=meter, on_progress=lambda chunks: progress_calls.append(len(chunks)))
+    assert sound is not None and len(progress_calls) >= 1
+    meter.close()

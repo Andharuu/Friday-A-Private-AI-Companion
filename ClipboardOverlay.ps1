@@ -3,6 +3,6 @@
 $sources = Get-ChildItem (Join-Path $PSScriptRoot 'src') -Filter *.cs | ForEach-Object { $_.FullName }
 
 Add-Type -Path $sources `
-    -ReferencedAssemblies System,System.Windows.Forms,System.Drawing,System.Speech,System.Web.Extensions
+    -ReferencedAssemblies System,System.Core,System.Windows.Forms,System.Drawing,System.Speech,System.Web.Extensions
 
 [ClipboardOverlay]::Run($PSScriptRoot)

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -48,6 +48,7 @@ public partial class ClipboardOverlay
             blend.Alpha = 255;
             blend.Format = 1;
             UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, memDc, ref src, 0, ref blend, 2);
+            Bounds = new Rectangle(x, y, image.Width, image.Height);
             SelectObject(memDc, old);
             DeleteObject(bitmap);
             DeleteDC(memDc);
@@ -55,18 +56,215 @@ public partial class ClipboardOverlay
         }
     }
 
-    OrbWindow orb;
+    // Orb maskot yang bisa di-hover dan diklik tanpa merebut fokus aplikasi aktif
+    class MascotOrbWindow : OrbWindow
+    {
+        public bool Hovered;
+        public event Action LeftClicked;
+        public event Action RightClicked;
+
+        public MascotOrbWindow() { Cursor = Cursors.Hand; }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle &= ~0x20;    // hapus WS_EX_TRANSPARENT agar menerima hover & klik
+                return cp;
+            }
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { Hovered = true; base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { Hovered = false; base.OnMouseLeave(e); }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left && LeftClicked != null) LeftClicked();
+            else if (e.Button == MouseButtons.Right && RightClicked != null) RightClicked();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x0021) { m.Result = new IntPtr(3); return; }  // WM_MOUSEACTIVATE -> MA_NOACTIVATE
+            base.WndProc(ref m);
+        }
+    }
+
+    // Menu kapsul cepat Sky-Cloud saat klik kanan maskot
+    class MascotMenuWindow : GlassWindow
+    {
+        class Item { public string Label; public Action Run; public Color Dot; }
+        readonly System.Collections.Generic.List<Item> items = new System.Collections.Generic.List<Item>();
+        readonly float s;
+        int hot = -1;
+        const int W = 212, ROW_H = 36, PAD_IN = 10;
+
+        public MascotMenuWindow(float scale)
+        {
+            s = scale;
+            Cursor = Cursors.Hand;
+            Deactivate += (x, e) => Close();
+        }
+
+        protected override bool ShowWithoutActivation { get { return false; } }
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle &= ~0x08000000;
+                return cp;
+            }
+        }
+
+        public void AddItem(string label, Color dot, Action run)
+        {
+            items.Add(new Item { Label = label, Dot = dot, Run = run });
+        }
+
+        public void OpenNear(Rectangle orbRect)
+        {
+            int h = PAD_IN * 2 + items.Count * ROW_H;
+            int cw = (int)((W + Glass.PAD * 2) * s), ch = (int)((h + Glass.PAD * 2) * s);
+            Rectangle area = Screen.PrimaryScreen.WorkingArea;
+            int x = Math.Max(area.Left, Math.Min(area.Right - cw, orbRect.Right - cw + (int)(Glass.PAD * s)));
+            int y = Math.Max(area.Top, orbRect.Top - ch + (int)(10 * s));
+            Bounds = new Rectangle(x, y, cw, ch);
+            Show();
+            Activate();
+            RenderMenu();
+        }
+
+        void RenderMenu()
+        {
+            if (IsDisposed) return;
+            int h = PAD_IN * 2 + items.Count * ROW_H;
+            using (Bitmap bmp = new Bitmap((int)((W + Glass.PAD * 2) * s), (int)((h + Glass.PAD * 2) * s), PixelFormat.Format32bppArgb))
+            {
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                    SkyTheme.DrawSkyCard(g, Glass.PAD, Glass.PAD, W, h, 20f, s, null, 42f);
+                    g.ScaleTransform(s, s);
+                    using (Font f = SkyTheme.Text(13.5f, true))
+                    using (SolidBrush ink = new SolidBrush(SkyTheme.Ink))
+                    {
+                        for (int i = 0; i < items.Count; i++)
+                        {
+                            float rx = Glass.PAD + 8, ry = Glass.PAD + PAD_IN + i * ROW_H;
+                            if (i == hot)
+                                using (GraphicsPath hi = SkyTheme.Round(rx, ry, W - 16, ROW_H - 2, 12f))
+                                using (SolidBrush hb = new SolidBrush(Color.FromArgb(215, 255, 255, 255)))
+                                using (Pen hp = new Pen(SkyTheme.CloudBorder, 1.2f))
+                                { g.FillPath(hb, hi); g.DrawPath(hp, hi); }
+
+                            using (SolidBrush dot = new SolidBrush(items[i].Dot))
+                                g.FillEllipse(dot, rx + 11, ry + 12, 9, 9);
+                            g.DrawString(items[i].Label, f, ink, rx + 28, ry + 8, StringFormat.GenericTypographic);
+                        }
+                    }
+                }
+                Present(bmp, Left, Top);
+            }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            float ly = e.Y / s - Glass.PAD - PAD_IN;
+            int idx = (int)Math.Floor(ly / ROW_H);
+            if (idx < 0 || idx >= items.Count || e.X / s < Glass.PAD || e.X / s > Glass.PAD + W) idx = -1;
+            if (idx != hot) { hot = idx; RenderMenu(); }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            int pick = hot;
+            Close();
+            if (e.Button == MouseButtons.Left && pick >= 0 && pick < items.Count && items[pick].Run != null)
+                items[pick].Run();
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.Escape) { Close(); return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+    }
+
+    MascotOrbWindow orb;
+    MascotMenuWindow orbMenu;
     readonly Timer orbTimer = new Timer();
     readonly Stopwatch orbClock = new Stopwatch();
-    bool thinking;
-    DateTime speakUntil;
+    readonly float[] orbVoiceBands = new float[12];
+    bool thinking, chatStandby;
+    DateTime speakUntil, happyUntil = DateTime.MinValue;
+    double lastOrbClickMs = -10000;
+    float orbLookX, orbLookY;
     int orbTick, orbState = -1;
     EventWaitHandle thinkingSignal;
+
+    void PulseOrb(Color color, bool happy = false, int sparks = 8)
+    {
+        if (happy) happyUntil = DateTime.UtcNow.AddMilliseconds(1500);
+        if (!orbClock.IsRunning) return;
+        float c = DialogPainter.ORB / 2f;
+        SkyMotion.Burst(c, c, orbClock.Elapsed.TotalMilliseconds, color, sparks);
+    }
+
+    void OpenSettingsApp()
+    {
+        try
+        {
+            string root = Path.GetDirectoryName(voiceDir);
+            string exe = Path.Combine(root, "FridaySettings.exe");
+            if (File.Exists(exe)) { Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = root }); return; }
+            string vbs = Path.Combine(root, "friday-settings.vbs");
+            if (File.Exists(vbs)) Process.Start(new ProcessStartInfo("wscript.exe", "\"" + vbs + "\"") { WorkingDirectory = root });
+        }
+        catch (Exception e) { Log("settings: " + e.Message); }
+    }
+
+    void OnOrbLeftClick()
+    {
+        lastOrbClickMs = orbClock.Elapsed.TotalMilliseconds;
+        PulseOrb(SkyTheme.SkyTop, false, 7);
+        Listen();
+    }
+
+    void OnOrbRightClick()
+    {
+        lastOrbClickMs = orbClock.Elapsed.TotalMilliseconds;
+        SkyMotion.AddRipple(DialogPainter.ORB / 2f, DialogPainter.ORB / 2f, orbClock.Elapsed.TotalMilliseconds, SkyTheme.BubbleMine);
+        if (orbMenu != null && !orbMenu.IsDisposed) { orbMenu.Close(); orbMenu = null; }
+        orbMenu = new MascotMenuWindow(scale);
+        if (chatting)
+            orbMenu.AddItem(chatStandby ? "Bangunkan Obrolan" : "Keluar Mode Bicara", SkyTheme.BubbleMine,
+                            () => { if (chatStandby) Listen(); else EndChat(true); });
+        else
+            orbMenu.AddItem("Mulai Mode Bicara", SkyTheme.BubbleMine, () => StartChat());
+        orbMenu.AddItem("Kotak Ketik", SkyTheme.SkyTop, () => ShowTypeBox());
+        orbMenu.AddItem("Putar Briefing", SkyTheme.MintGood, () => { if (dialog == null) Greet(); });
+        orbMenu.AddItem(quiet ? "Nyalakan Suara" : "Mode Senyap", SkyTheme.SunWarn, () =>
+        {
+            quiet = !quiet;
+            DisplayMessage(quiet ? "Silent mode on" : "Voice enabled", quiet ? SkyTheme.SunWarn : SkyTheme.MintGood);
+        });
+        orbMenu.AddItem("Pengaturan Friday", SkyTheme.BlushAccent, () => OpenSettingsApp());
+        orbMenu.OpenNear(orb != null ? orb.Bounds : Screen.PrimaryScreen.WorkingArea);
+    }
 
     void StartOrb()
     {
         if (Setting("orb", "true").ToLowerInvariant() == "false") return;
-        orb = new OrbWindow();
+        MascotAvatar.EnsureAssets(Path.GetDirectoryName(voiceDir));
+        orb = new MascotOrbWindow();
+        orb.LeftClicked += () => Post(OnOrbLeftClick);
+        orb.RightClicked += () => Post(OnOrbRightClick);
         orb.Show();
         orbClock.Start();
         orbTimer.Interval = 33;
@@ -76,15 +274,23 @@ public partial class ClipboardOverlay
 
     void DrawOrb()
     {
-        int state = thinking ? 2 : listening ? 1 : DateTime.UtcNow < speakUntil ? 3 : 0;
+        double nowMs = orbClock.Elapsed.TotalMilliseconds;
+        int state = thinking ? 2
+                  : listening ? 1
+                  : DateTime.UtcNow < speakUntil ? 3
+                  : DateTime.UtcNow < happyUntil ? 4
+                  : (chatting && chatStandby) ? 5 : 0;
+
         orbTick++;
-        if (state == 0 && orbState == 0 && orbTick % 4 != 0) return;     // diam: hemat CPU
+        bool activeFx = SkyMotion.HasActiveEffects(nowMs) || (nowMs - lastOrbClickMs < 360) || (orb != null && orb.Hovered);
+        if (state == 0 && orbState == 0 && !activeFx && orbTick % 3 != 0) return;     // diam: hemat CPU tapi mata tetap hidup
         orbState = state;
 
         // Sembunyi saat video atau game layar penuh
         if (orbTick % 8 == 0) covered = Fullscreen();
-        bool always = Setting("orb", "auto").ToLowerInvariant() == "always";
-        if (state == 0 && (covered || !always)) { orb.Visible = false; return; }
+        string orbMode = Setting("orb", "auto").ToLowerInvariant();
+        bool showIdle = orbMode == "always" || (chatting && chatStandby) || activeFx;
+        if (state == 0 && (covered || !showIdle)) { orb.Visible = false; return; }
         if (!orb.Visible) orb.Visible = true;
 
         float left = countdown.Enabled
@@ -92,9 +298,26 @@ public partial class ClipboardOverlay
 
         Rectangle area = Screen.PrimaryScreen.WorkingArea;
         int size = (int)(DialogPainter.ORB * scale);
-        int x = Setting("orb_position", "right") == "left" ? area.Left + 4 : area.Right - size - 4;
-        using (Bitmap image = DialogPainter.Orb(state, orbClock.Elapsed.TotalMilliseconds, scale, left, hot || lowBattery))
-            orb.Present(image, x, area.Bottom - size - 4);
+        int x = Setting("orb_position", "right") == "left" ? area.Left + 6 : area.Right - size - 6;
+        int y = area.Bottom - size - 6;
+
+        // Arah lirikan mata halus mengikuti kursor di layar
+        Point cur = Cursor.Position;
+        float dx = (cur.X - (x + size / 2f)) / 240f;
+        float dy = (cur.Y - (y + size / 2f)) / 200f;
+        if (dx < -1f) dx = -1f; else if (dx > 1f) dx = 1f;
+        if (dy < -1f) dy = -1f; else if (dy > 1f) dy = 1f;
+        orbLookX += (dx - orbLookX) * 0.25f;
+        orbLookY += (dy - orbLookY) * 0.25f;
+
+        float rms; byte vState;
+        float voiceLevel = SkyMotion.TryReadVoiceMeter(orbVoiceBands, out rms, out vState)
+            ? Math.Min(1f, rms * 4.5f) : 0f;
+
+        double clickAge = nowMs - lastOrbClickMs;
+        using (Bitmap image = DialogPainter.Orb(state, nowMs, scale, left, hot || lowBattery,
+                                                orbLookX, orbLookY, orb.Hovered, clickAge, voiceLevel))
+            orb.Present(image, x, y);
 
         if (orbTick % 90 == 0)      // jaga tetap paling atas
             SetWindowPos(orb.Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
@@ -286,11 +509,15 @@ public partial class ClipboardOverlay
     }
 
     // ---------- HEALTH CHECK ----------
-    // data = "nama mic\tpaket yang kurang" dari friday_ears.py; kosong kalau lewat hotkey
+    // data = "nama mic\tpaket yang kurang\tsisa/total RAM GB" dari friday_ears.py; kosong kalau lewat hotkey
     void TellHealth(string data)
     {
         string[] part = data.Split('\t');
         bool alive = earsReady && ears != null && !ears.HasExited;
+        MEMORY memory = new MEMORY();
+        memory.Length = (uint)Marshal.SizeOf(typeof(MEMORY));
+        double freeGb = GlobalMemoryStatusEx(ref memory) ? memory.Free / 1073741824.0 : -1;
+        bool lowRam = freeGb >= 0 && freeGb < 2;
         int missing = 0;
         var folders = Section("folders");
         if (folders != null)
@@ -310,8 +537,9 @@ public partial class ClipboardOverlay
         rows.Add("disk"); rows.Add(configBroken ? "config.json: error" : "config.json: OK");
         rows.Add("folder"); rows.Add(missing == 0 ? "Folders: all found" : "Folders: " + missing + " not found");
         rows.Add("clock"); rows.Add(lessons == 0 ? "Schedule: empty" : "Schedule: " + lessons + " per week");
+        if (freeGb >= 0) { rows.Add("ram"); rows.Add("RAM free: " + freeGb.ToString("0.0") + " GB" + (lowRam ? " (low)" : "")); }
 
-        bool fine = alive && !configBroken && missing == 0 &&
+        bool fine = alive && !configBroken && missing == 0 && !lowRam &&
                     (data.Length == 0 || (part[0].Length > 0 && (part.Length < 2 || part[1].Length == 0)));
         Answer(fine ? "All good" : "Needs attention", fine ? "Everything looks good." : "Something needs attention.",
                rows.ToArray());
@@ -587,7 +815,7 @@ public partial class ClipboardOverlay
         try
         {
             File.AppendAllText(Path.Combine(Path.GetDirectoryName(voiceDir), "friday.log"),
-                DateTime.Now.ToString("HH:mm:ss") + "  " + text + Environment.NewLine);
+                DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + text + Environment.NewLine);
         }
         catch (IOException) { }
     }

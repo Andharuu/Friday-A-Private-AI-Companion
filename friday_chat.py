@@ -9,7 +9,7 @@ import time
 import urllib.error
 import urllib.request
 
-from friday_files import HERE, identity, read_attachment, retrieve
+from friday_files import HERE, free_ram, identity, private, read_attachment, retrieve, settings
 from friday_media import act, playing_now, volume_note
 from friday_memory import Memory
 
@@ -238,6 +238,27 @@ def local_voice(cache, text, path, voice, language):
     tts.save_audio(wav, path)
 
 
+def keep_alive():
+    """Lama model ditahan di memori setelah giliran terakhir; pendek = RAM cepat lega saat standby."""
+    return str(settings().get("chat_keep_alive") or "5m")
+
+
+def ollama_ctx():
+    """Kecilkan konteks Ollama otomatis saat sisa RAM tipis agar tidak terjadi HTTP 500 OOM."""
+    memory = free_ram()
+    if memory and memory[0] < 2.2:
+        return 2048
+    return 4096
+
+
+def ram_note(limit=2.0):
+    """Peringatan sebelum memuat model kalau RAM hampir habis (log lama mencatat MemoryError)."""
+    memory = free_ram()
+    if memory and memory[0] < limit:
+        return "RAM laptopmu tinggal %.1f GB, jadi aku mungkin agak lambat. Tutup beberapa aplikasi kalau bisa ya." % memory[0]
+    return ""
+
+
 def auto_memory():
     """"auto_memory": false di config.json mematikan pencatatan otomatis."""
     try:
@@ -306,12 +327,17 @@ def chat(model, user, say, hear, beat, log, show=lambda text: None,
     try:
         def load():
             start_server()
-            return request("/api/generate", {"model": model, "keep_alive": "5m"})
+            return request("/api/generate", {"model": model, "keep_alive": keep_alive(),
+                                             "options": {"num_ctx": ollama_ctx()}})
 
+        warning = ram_note()
+        if warning:
+            log("RAM: " + warning)
         while_beating(load, beat)
         loaded = True
-        say("Aku di sini lagi. Mau lanjut atau ada cerita baru?" if memory.history
-            else "Halo %s, aku dengerin. Gimana harimu?" % user)
+        greeting = ("Aku di sini lagi. Mau lanjut atau ada cerita baru?" if memory.history
+                    else "Halo %s, aku dengerin. Gimana harimu?" % user)
+        say("%s (%s)" % (greeting, warning) if warning else greeting)
         last = time.monotonic()
         before = playing_now()
 
@@ -343,7 +369,7 @@ def chat(model, user, say, hear, beat, log, show=lambda text: None,
             before = now
             if not text:
                 continue
-            log("obrolan: '%s'" % text)
+            log("obrolan: '%s'" % private(text))
             said = " ".join(re.sub(r"[^a-z0-9 ]", " ", text.lower()).split())
             if EXIT.match(said):
                 break
@@ -363,7 +389,7 @@ def chat(model, user, say, hear, beat, log, show=lambda text: None,
                 if action:
                     began, done = action
                     show(text)
-                    log("aksi: %s" % done)
+                    log("aksi: %s" % private(done))
                     memory.add("user", text)
                     memory.add("assistant", done)
                     if began:
@@ -405,8 +431,8 @@ def chat(model, user, say, hear, beat, log, show=lambda text: None,
             may_ask = not previous.rstrip().endswith("?")
             if guide:
                 messages[0] = {"role": "system", "content": context + "\n\n" + guide}
-            body = {"model": model, "stream": False, "keep_alive": "5m", "messages": messages,
-                    "options": {"num_predict": max(tokens, 320) if files else tokens, "num_ctx": 6144,
+            body = {"model": model, "stream": False, "keep_alive": keep_alive(), "messages": messages,
+                    "options": {"num_predict": max(tokens, 320) if files else tokens, "num_ctx": ollama_ctx(),
                                 # penalti pengulangan yang tinggi merusak bahasa Indonesia (aku, kamu, yang)
                                 "temperature": 0.7, "top_p": 0.9, "repeat_penalty": 1.05}}
             if images:      # llama3 tidak bisa melihat: giliran ini dipakai model penglihatan
@@ -424,7 +450,7 @@ def chat(model, user, say, hear, beat, log, show=lambda text: None,
                 reply = "Model untuk melihat gambar belum ada. Jalankan ollama pull %s dulu ya." % vision
                 say(reply)
             memory.add("assistant", reply)
-            log("friday: '%s'" % reply)     # supaya hasil uji bisa dinilai dari log
+            log("friday: '%s'" % private(reply))     # supaya hasil uji bisa dinilai dari log; "log_chat": false menyembunyikannya
             last = time.monotonic()
             # selagi ada musik, jawab sekali lalu standby lagi (kecuali sedang bertanya balik)
             if playing_now() and not reply.endswith("?"):

@@ -57,6 +57,20 @@ public partial class ClipboardOverlay
         hook = SetWindowsHookEx(13, callback, IntPtr.Zero, 0);
     }
 
+    // Bangunkan proses telinga seketika bila sempat masuk masa tunggu retry 5 menit
+    bool WakeEarsIfDead()
+    {
+        if (!earsStartedOnce) { StartEars(); return true; }
+        if (ears == null || ears.HasExited)
+        {
+            earsFailures = 0;
+            retryAt = DateTime.UtcNow;
+            RestartEars("dibangunkan pengguna");
+            return true;
+        }
+        return false;
+    }
+
     void CheckEars()
     {
         DateTime now = DateTime.UtcNow;

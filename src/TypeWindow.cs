@@ -10,13 +10,14 @@ public partial class ClipboardOverlay
     // Kotak ketik kaca dengan editor sendiri: blok teks, salin/tempel, lampiran (tempel, tarik, atau tombol +)
     class TypeWindow : GlassWindow
     {
-        const int W = 560, H = 92, LEFT = 62, VIEW = 448;
+        const int W = 580, H = 98, LEFT = 66, VIEW = 418;
         readonly float s;
         readonly string footer;
         readonly System.Windows.Forms.Timer blink = new System.Windows.Forms.Timer();
+        readonly System.Diagnostics.Stopwatch anim = new System.Diagnostics.Stopwatch();
         readonly List<string> files = new List<string>();
         bool caretOn = true, dragging, picking;
-        int caret, anchor;
+        int caret, anchor, hoverBtn;    // 0=none, 1=plus, 2=send
         float shift;                    // geser horizontal untuk teks panjang
         string notice = "";
         public string Value = "", Last = "";
@@ -28,6 +29,7 @@ public partial class ClipboardOverlay
             s = scale;
             this.footer = footer;
             AllowDrop = true;
+            anim.Start();
             blink.Interval = 530;
             blink.Tick += (x, e) => { caretOn = !caretOn; Render(); };
         }
@@ -60,44 +62,86 @@ public partial class ClipboardOverlay
         public Bitmap Compose(Bitmap backdrop)
         {
             Bitmap bmp = new Bitmap((int)((W + Glass.PAD * 2) * s), (int)((H + Glass.PAD * 2) * s), PixelFormat.Format32bppArgb);
-            using (Graphics g = Glass.Begin(bmp, W, H, s, backdrop))
-            using (Font big = Glass.Text(20, false))
-            using (Font plus = Glass.Text(22, false))
-            using (Font small = Glass.Text(12, true))
-            using (SolidBrush ink = new SolidBrush(Color.White))
-            using (SolidBrush soft = new SolidBrush(Color.FromArgb(150, 255, 255, 255)))
-            using (SolidBrush mark = new SolidBrush(Color.FromArgb(110, 90, 200, 250)))
-            using (Pen divider = new Pen(Color.FromArgb(35, 255, 255, 255)))
-            using (Pen cursor = new Pen(Color.FromArgb(90, 200, 250), 2))
+            double t = anim.Elapsed.TotalMilliseconds;
+            using (Graphics g = Graphics.FromImage(bmp))
+            using (Font big = SkyTheme.Text(19f, false))
+            using (Font plus = SkyTheme.Text(18f, true))
+            using (Font small = SkyTheme.Text(11.5f, true))
+            using (SolidBrush ink = new SolidBrush(SkyTheme.Ink))
+            using (SolidBrush soft = new SolidBrush(SkyTheme.InkMuted))
+            using (SolidBrush mark = new SolidBrush(SkyTheme.Alpha(85, SkyTheme.SkyTop)))
+            using (Pen cursor = new Pen(SkyTheme.BubbleMine, 2.2f))
             using (StringFormat tight = Tight())
             {
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+
                 float x = Glass.PAD, y = Glass.PAD;
-                DialogPainter.Avatar(g, x + 18, y + 14, 0, false);
+                SkyTheme.DrawSkyCard(g, x, y, W, H, 26f, s, backdrop, 64f);
+                g.ScaleTransform(s, s);
+
+                // Kapsul putih kolom input di dalam kartu langit
+                using (System.Drawing.Drawing2D.GraphicsPath inputPill = SkyTheme.Round(x + 12, y + 10, W - 24, 48, 24))
+                using (SolidBrush inputBg = new SolidBrush(SkyTheme.CloudCard))
+                using (Pen inputRim = new Pen(SkyTheme.CloudBorder, 1.4f))
+                {
+                    g.FillPath(inputBg, inputPill);
+                    g.DrawPath(inputRim, inputPill);
+                }
+
+                // Maskot mini di sisi kiri kolom input
+                DialogPainter.Avatar(g, x + 20, y + 19, t, false);
 
                 float at = Measure(g, big, caret);
                 if (at - shift > VIEW) shift = at - VIEW;
                 if (at - shift < 0) shift = at;
-                g.SetClip(new RectangleF(x + LEFT - 2, y + 10, VIEW + 4, 40));
+                g.SetClip(new RectangleF(x + LEFT - 2, y + 14, VIEW + 4, 40));
                 float origin = x + LEFT - shift;
                 if (caret != anchor)
                 {
                     float a = Measure(g, big, Math.Min(caret, anchor)), b = Measure(g, big, Math.Max(caret, anchor));
-                    g.FillRectangle(mark, origin + a, y + 16, b - a, 28);
+                    g.FillRectangle(mark, origin + a, y + 20, b - a, 26);
                 }
-                if (Value.Length == 0) g.DrawString("Type a command...", big, soft, x + LEFT, y + 16, tight);
-                else g.DrawString(Value, big, ink, origin, y + 16, tight);
-                if (caretOn) g.DrawLine(cursor, origin + at, y + 18, origin + at, y + 42);
+                if (Value.Length == 0) g.DrawString("Ketik pesan atau perintah...", big, soft, x + LEFT, y + 21, tight);
+                else g.DrawString(Value, big, ink, origin, y + 21, tight);
+                if (caretOn) g.DrawLine(cursor, origin + at, y + 22, origin + at, y + 45);
                 g.ResetClip();
 
-                g.DrawString("+", plus, soft, x + W - 36, y + 15);
-                g.DrawLine(divider, x + 18, y + 58, x + W - 18, y + 58);
+                // Tombol "+" lampiran
+                RectangleF plusR = new RectangleF(x + W - 86, y + 18, 32, 32);
+                using (System.Drawing.Drawing2D.GraphicsPath pp = SkyTheme.Round(plusR.X, plusR.Y, plusR.Width, plusR.Height, 16))
+                using (SolidBrush pb = new SolidBrush(hoverBtn == 1 ? SkyTheme.CloudTint : SkyTheme.CloudBottom))
+                using (Pen pr = new Pen(SkyTheme.CloudBorder, 1.2f))
+                { g.FillPath(pb, pp); g.DrawPath(pr, pp); }
+                g.DrawString("+", plus, ink, plusR.X + 8.5f, plusR.Y + 4.5f);
+
+                // Tombol Kirim bulat biru langit ("->")
+                bool canSend = Value.Trim().Length > 0 || files.Count > 0;
+                RectangleF sendR = new RectangleF(x + W - 48, y + 18, 32, 32);
+                using (System.Drawing.Drawing2D.GraphicsPath sp = SkyTheme.Round(sendR.X, sendR.Y, sendR.Width, sendR.Height, 16))
+                using (SolidBrush sb = new SolidBrush(canSend ? (hoverBtn == 2 ? SkyTheme.SkyTop : SkyTheme.BubbleMine) : SkyTheme.CloudTint))
+                { g.FillPath(sb, sp); }
+                using (Pen arrow = new Pen(canSend ? Color.White : SkyTheme.InkMuted, 2f))
+                {
+                    arrow.StartCap = arrow.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+                    float cx = sendR.X + 16f, cy = sendR.Y + 16f;
+                    g.DrawLine(arrow, cx - 5f, cy, cx + 5f, cy);
+                    g.DrawLine(arrow, cx + 1f, cy - 4f, cx + 5f, cy);
+                    g.DrawLine(arrow, cx + 1f, cy + 4f, cx + 5f, cy);
+                }
+
                 string bottom = notice.Length > 0 ? notice : footer;
+                Color bottomCol = notice.Length > 0 ? SkyTheme.CoralBad : SkyTheme.InkMuted;
                 if (notice.Length == 0 && files.Count > 0)
-                    bottom = "\u2715 " + string.Join(", ", files.ConvertAll(Path.GetFileName).ToArray());
+                {
+                    bottom = "\u2715 Lampiran: " + string.Join(", ", files.ConvertAll(Path.GetFileName).ToArray());
+                    bottomCol = SkyTheme.BubbleMine;
+                }
+                using (SolidBrush bb = new SolidBrush(bottomCol))
                 using (StringFormat cut = new StringFormat(StringFormatFlags.NoWrap))
                 {
                     cut.Trimming = StringTrimming.EllipsisCharacter;
-                    g.DrawString(bottom, small, soft, new RectangleF(x + 18, y + 66, W - 36, 20), cut);
+                    g.DrawString(bottom, small, bb, new RectangleF(x + 22, y + 68, W - 44, 20), cut);
                 }
             }
             return bmp;
@@ -239,7 +283,7 @@ public partial class ClipboardOverlay
             float want = pixel / s - Glass.PAD - LEFT + shift;
             using (Bitmap probe = new Bitmap(1, 1))
             using (Graphics g = Graphics.FromImage(probe))
-            using (Font big = Glass.Text(20, false))
+            using (Font big = SkyTheme.Text(19f, false))
             {
                 for (int i = 1; i <= Value.Length; i++)
                     if ((Measure(g, big, i - 1) + Measure(g, big, i)) / 2 > want) return i - 1;
@@ -252,7 +296,11 @@ public partial class ClipboardOverlay
             base.OnMouseDown(e);
             if (e.Button != MouseButtons.Left) return;
             float x = e.X / s - Glass.PAD, y = e.Y / s - Glass.PAD;
-            if (y < 58 && x > W - 46)
+            if (y < 60 && x > W - 50)
+            {
+                Send();
+            }
+            else if (y < 60 && x > W - 90)
             {
                 using (OpenFileDialog pick = new OpenFileDialog())
                 {
@@ -263,8 +311,8 @@ public partial class ClipboardOverlay
                     Activate();
                 }
             }
-            else if (y > 60 && files.Count > 0 && x < 40) { files.Clear(); Refresh2(); }
-            else if (y < 58)
+            else if (y > 62 && files.Count > 0 && x < 120) { files.Clear(); Refresh2(); }
+            else if (y < 60)
             {
                 dragging = true;
                 Go(IndexAt(e.X), (ModifierKeys & Keys.Shift) != 0);
@@ -274,7 +322,10 @@ public partial class ClipboardOverlay
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            Cursor = e.Y / s - Glass.PAD < 58 && e.X / s - Glass.PAD < W - 46 ? Cursors.IBeam : Cursors.Default;
+            float lx = e.X / s - Glass.PAD, ly = e.Y / s - Glass.PAD;
+            int hb = ly < 60 && lx > W - 50 ? 2 : (ly < 60 && lx > W - 90 ? 1 : 0);
+            if (hb != hoverBtn) { hoverBtn = hb; Render(); }
+            Cursor = hb != 0 ? Cursors.Hand : (ly < 60 && lx < W - 90 ? Cursors.IBeam : Cursors.Default);
             if (dragging && !picking) Go(IndexAt(e.X), true);
         }
 

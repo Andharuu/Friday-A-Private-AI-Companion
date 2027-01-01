@@ -114,7 +114,42 @@ public partial class ClipboardOverlay
         CloseChatWindow();
         chatWindow = new ChatWindow(scale);
         chatWindow.Closing2 += () => Post(() => EndChat(true));
+        chatWindow.MicClicked += () => Post(OnChatMicClicked);
+        chatWindow.TypeClicked += () => Post(() => ShowTypeBox());
+        chatWindow.CancelDraftClicked += () => Post(CancelCurrentCapture);
+        chatWindow.InterruptClicked += () => Post(InterruptReplySpeech);
         chatWindow.Open();
+    }
+
+    void OnChatMicClicked()
+    {
+        if (System.IO.File.Exists(TypingFlag)) SetTyping(false);
+        if (DateTime.UtcNow < speakUntil) { InterruptReplySpeech(); return; }
+        if (!listening) Listen();
+    }
+
+    void CancelCurrentCapture()
+    {
+        try
+        {
+            System.IO.File.WriteAllText(
+                System.IO.Path.Combine(System.IO.Path.GetDirectoryName(voiceDir), "friday_cancel.flag"), "1");
+        }
+        catch (System.IO.IOException e) { Log("cancel: " + e.Message); }
+        ChatStatus("Dibatalkan, silakan ulang...");
+    }
+
+    void InterruptReplySpeech()
+    {
+        if (!chatting) return;
+        answerId++;
+        mciSendString("stop jarvis", null, 0, IntPtr.Zero);
+        voice.SpeakAsyncCancelAll();
+        busyTimer.Stop();
+        busySignal.Reset();
+        speakUntil = DateTime.MinValue;
+        if (System.IO.File.Exists(TypingFlag)) SetTyping(false);
+        if (earsReady && ears != null && !ears.HasExited) pttSignal.Set();
     }
 
     void CloseChatWindow()
@@ -141,6 +176,7 @@ public partial class ClipboardOverlay
     {
         if (!chatting) return;
         chatting = false;
+        chatStandby = false;
         answerId++;
         mciSendString("stop jarvis", null, 0, IntPtr.Zero);
         voice.SpeakAsyncCancelAll();

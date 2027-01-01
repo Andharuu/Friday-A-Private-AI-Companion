@@ -154,7 +154,7 @@ def matches(query, *texts):
 def log(text):
     try:
         with open(os.path.join(HERE, "friday.log"), "a", encoding="utf-8") as f:
-            f.write(time.strftime("%H:%M:%S") + "  spotify: " + text + "\n")
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S") + "  spotify: " + text + "\n")
     except OSError:
         pass
 
