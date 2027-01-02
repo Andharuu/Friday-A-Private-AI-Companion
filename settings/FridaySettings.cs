@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.Globalization;
 using System.IO;
@@ -30,24 +31,68 @@ namespace FridaySettings
         }
     }
 
-    // Palet & utilitas DPI-aware Sky-Cloud Cartoonish
+    // ---------- ENGINE ANIMASI 60 FPS TUNGGAL (ZERO IDLE CPU) ----------
+    static class FluidClock
+    {
+        static readonly Timer timer = new Timer { Interval = 16 };
+        static readonly List<Func<float, bool>> tasks = new List<Func<float, bool>>();
+        static readonly Stopwatch sw = new Stopwatch();
+        static double lastMs;
+
+        static FluidClock()
+        {
+            timer.Tick += (s, e) =>
+            {
+                double now = sw.Elapsed.TotalMilliseconds;
+                float dt = (float)Math.Min(0.05, Math.Max(0.001, (now - lastMs) / 1000.0));
+                lastMs = now;
+                for (int i = tasks.Count - 1; i >= 0; i--)
+                {
+                    bool keep = false;
+                    try { keep = tasks[i](dt); } catch { keep = false; }
+                    if (!keep) tasks.RemoveAt(i);
+                }
+                if (tasks.Count == 0) timer.Stop();
+            };
+        }
+
+        public static void Run(Func<float, bool> step)
+        {
+            if (step == null) return;
+            if (!tasks.Contains(step)) tasks.Add(step);
+            if (!sw.IsRunning) sw.Start();
+            if (!timer.Enabled) { lastMs = sw.Elapsed.TotalMilliseconds; timer.Start(); }
+        }
+
+        public static float Lerp(float cur, float target, float speed, float dt, out bool moving)
+        {
+            float k = 1f - (float)Math.Exp(-speed * dt);
+            float next = cur + (target - cur) * k;
+            if (Math.Abs(target - next) < 0.0025f) { moving = false; return target; }
+            moving = true;
+            return next;
+        }
+    }
+
+    // ---------- DESIGN TOKENS: CLEAN FROSTED MINIMAL ----------
     static class Theme
     {
-        public static readonly Color Back     = Color.FromArgb(238, 243, 251); // #EEF3FB dasar awan lembut
-        public static readonly Color Sidebar  = Color.FromArgb(228, 237, 249); // #E4EDF9 latar sidebar
-        public static readonly Color Surface  = Color.FromArgb(255, 255, 255); // #FFFFFF permukaan kartu bersih
-        public static readonly Color Surface2 = Color.FromArgb(233, 241, 252); // #E9F1FC hover / track
-        public static readonly Color SelectedBg = Color.FromArgb(237, 246, 255); // #EDF6FF kartu aktif
-        public static readonly Color Border   = Color.FromArgb(204, 219, 238); // #CCDBEE garis tepi halus
-        public static readonly Color Lip      = Color.FromArgb(182, 202, 228); // #B6CAE4 bibir bawah 3D tipis
-        public static readonly Color Text     = Color.FromArgb(29, 41, 61);    // #1D293D navy tegas
-        public static readonly Color Muted    = Color.FromArgb(104, 120, 145); // #687891 abu kebiruan
-        public static readonly Color Sky      = Color.FromArgb(92, 157, 217);  // #5C9DD9 langit biru cerah
-        public static readonly Color Blue     = Color.FromArgb(58, 126, 196);  // #3A7EC4 biru CTA utama
-        public static readonly Color Blush    = Color.FromArgb(242, 155, 178); // #F29BB2 aksen merah muda
-        public static readonly Color Good     = Color.FromArgb(52, 181, 134);  // #34B586 hijau sehat
-        public static readonly Color Warn     = Color.FromArgb(242, 178, 58);  // #F2B23A kuning hangat
-        public static readonly Color Bad      = Color.FromArgb(232, 102, 95);  // #E8665F merah lembut
+        public static readonly Color Back       = Color.FromArgb(245, 248, 253); // #F5F8FD kanvas utama airy
+        public static readonly Color Sidebar    = Color.FromArgb(236, 242, 251); // #ECF2FB rail kiri frosted
+        public static readonly Color Surface    = Color.FromArgb(255, 255, 255); // #FFFFFF permukaan kartu bersih
+        public static readonly Color SurfaceHover = Color.FromArgb(250, 252, 255);
+        public static readonly Color Surface2   = Color.FromArgb(236, 242, 250); // #ECF2FA chip / track tipis
+        public static readonly Color SelectedBg = Color.FromArgb(239, 246, 255); // #EFF6FF tint aktif lembut
+        public static readonly Color Border     = Color.FromArgb(219, 228, 240); // #DBE4F0 hairline 1px halus
+        public static readonly Color BorderFocus = Color.FromArgb(148, 190, 242);
+        public static readonly Color Text       = Color.FromArgb(20, 30, 46);    // #141E2E slate tajam modern
+        public static readonly Color Muted      = Color.FromArgb(110, 123, 143); // #6E7B8F abu sekunder bersih
+        public static readonly Color Sky        = Color.FromArgb(74, 144, 226);  // #4A90E2 biru langit jernih
+        public static readonly Color Blue       = Color.FromArgb(46, 115, 212);  // #2E73D4 aksen utama modern
+        public static readonly Color Blush      = Color.FromArgb(236, 136, 168); // #EC88A8 aksen hangat
+        public static readonly Color Good       = Color.FromArgb(38, 176, 128);  // #26B080 hijau bersih
+        public static readonly Color Warn       = Color.FromArgb(238, 168, 48);  // #EEA830 amber lembut
+        public static readonly Color Bad        = Color.FromArgb(228, 92, 86);   // #E45C56 coral bersih
 
         public static float DpiScale = 1f;
 
@@ -66,20 +111,24 @@ namespace FridaySettings
         { return new Font("Segoe UI Semibold", pt, GraphicsUnit.Point); }
 
         public static Font Bold(float pt)
-        { return new Font("Segoe UI", pt, FontStyle.Bold, GraphicsUnit.Point); }
+        { return new Font("Segoe UI Semibold", pt, FontStyle.Bold, GraphicsUnit.Point); }
+
+        public static GraphicsPath Round(RectangleF r, float radius)
+        { return SkyTheme.Round(r.X, r.Y, r.Width, r.Height, radius); }
 
         public static GraphicsPath Round(Rectangle r, int radius)
         { return SkyTheme.Round(r.X, r.Y, r.Width, r.Height, radius); }
     }
 
-    // Kartu putih bersih tanpa BackColor.Transparent (mencegah artefak sudut WinForms!)
+    // ---------- KARTU MINIMALIS CLEAN (TANPA BIBIR 3D TEBAL, ANIMASI HOVER HALUS) ----------
     class CloudCard : Panel
     {
-        public int Radius = 18;
+        public int Radius = 14;
         public bool Selected;
         public bool Interactive;
         public Color AccentColor = Theme.Blue;
         public Color OuterColor = Theme.Back;
+        float hoverT;
         bool hover;
 
         public CloudCard()
@@ -93,21 +142,35 @@ namespace FridaySettings
         {
             get
             {
-                return Selected ? Theme.SelectedBg
-                     : (Interactive && hover) ? Color.FromArgb(248, 251, 255)
-                     : Theme.Surface;
+                if (Selected) return Theme.SelectedBg;
+                if (Interactive && hoverT > 0.01f)
+                    return SkyTheme.Mix(Theme.Surface, Theme.SelectedBg, hoverT * 0.45);
+                return Theme.Surface;
             }
+        }
+
+        void AnimateHover()
+        {
+            FluidClock.Run(dt =>
+            {
+                if (IsDisposed) return false;
+                bool moving;
+                hoverT = FluidClock.Lerp(hoverT, hover ? 1f : 0f, 16f, dt, out moving);
+                SyncChildColors();
+                Invalidate();
+                return moving;
+            });
         }
 
         protected override void OnMouseEnter(EventArgs e)
         {
-            if (Interactive) { hover = true; SyncChildColors(); Invalidate(); }
+            if (Interactive) { hover = true; AnimateHover(); }
             base.OnMouseEnter(e);
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
-            if (Interactive) { hover = false; SyncChildColors(); Invalidate(); }
+            if (Interactive) { hover = false; AnimateHover(); }
             base.OnMouseLeave(e);
         }
 
@@ -115,31 +178,32 @@ namespace FridaySettings
         {
             Color inner = InnerColor;
             foreach (Control c in Controls)
-                if (c is Label || c is FlowLayoutPanel || c is SkySlider)
+                if (c is Label || c is FlowLayoutPanel || c is SkySlider || c is ToggleSwitch)
                     c.BackColor = inner;
         }
 
         protected override void OnPaintBackground(PaintEventArgs e)
         {
-            // Bersihkan seluruh kotak luar dengan warna halaman, lalu isi dalam kartu bulat
             e.Graphics.Clear(OuterColor);
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
 
             int rad = Theme.S(Radius);
-            int lipOffset = Theme.S(2);
-            Rectangle lipR = new Rectangle(1, 1 + lipOffset, Width - 3, Height - 3 - lipOffset);
-            Rectangle cardR = new Rectangle(1, 1, Width - 3, Height - 4 - lipOffset);
+            // Bayangan tipis 1px di bagian bawah agar kartu melayang ringan tanpa kesan kartun tebal
+            RectangleF shadowR = new RectangleF(1.5f, 2.2f, Width - 4f, Height - 3.8f);
+            RectangleF cardR = new RectangleF(1f, 1f, Width - 3f, Height - 3.5f);
+
+            using (GraphicsPath sp = Theme.Round(shadowR, rad))
+            using (SolidBrush sb = new SolidBrush(Color.FromArgb(12, 20, 40, 75)))
+                e.Graphics.FillPath(sb, sp);
 
             Color fill = InnerColor;
-            Color edgeCol = Selected ? AccentColor : (Interactive && hover ? Theme.Sky : Theme.Border);
-
-            using (GraphicsPath lp = Theme.Round(lipR, rad))
-            using (SolidBrush lb = new SolidBrush(Selected ? SkyTheme.Mix(Theme.Lip, AccentColor, 0.40) : SkyTheme.Alpha(165, Theme.Lip)))
-                e.Graphics.FillPath(lb, lp);
+            Color edgeCol = Selected ? SkyTheme.Alpha(190, AccentColor)
+                          : (Interactive && hoverT > 0.01f) ? SkyTheme.Mix(Theme.Border, Theme.Sky, hoverT * 0.65)
+                          : Theme.Border;
 
             using (GraphicsPath cp = Theme.Round(cardR, rad))
             using (SolidBrush cb = new SolidBrush(fill))
-            using (Pen ep = new Pen(edgeCol, Selected ? 2.0f : 1.3f))
+            using (Pen ep = new Pen(edgeCol, Selected ? 1.5f : 1.0f))
             {
                 e.Graphics.FillPath(cb, cp);
                 e.Graphics.DrawPath(ep, cp);
@@ -147,28 +211,375 @@ namespace FridaySettings
         }
     }
 
-    // Kartu preset kepribadian yang digambar langsung (tanpa child Label bertumpuk, teks rapi di segala DPI)
+    // ---------- SIDEBAR NAVIGASI FLUID DENGAN SLIDING INDICATOR PILL ----------
+    class FluidNavList : Control
+    {
+        public class Entry
+        {
+            public string Key, Label, Group;
+            public Color Dot;
+            public Rectangle Bounds;
+        }
+
+        readonly List<Entry> entries = new List<Entry>();
+        int selectedIndex = 0, hoverIndex = -1;
+        float pillY = -1f, pillH = 34f;
+        readonly float[] hoverAlpha = new float[24];
+        public event Action<string> PageSelected;
+
+        public FluidNavList()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = Theme.Sidebar;
+            Cursor = Cursors.Hand;
+        }
+
+        public void AddEntry(string key, string label, Color dot, string group = "")
+        {
+            entries.Add(new Entry { Key = key, Label = label, Dot = dot, Group = group });
+            ComputeLayout();
+        }
+
+        public void SelectKey(string key, bool instant = false)
+        {
+            int idx = entries.FindIndex(x => x.Key == key);
+            if (idx < 0) return;
+            selectedIndex = idx;
+            ComputeLayout();
+            float targetY = entries[idx].Bounds.Y;
+            float targetH = entries[idx].Bounds.Height;
+            if (instant || pillY < 0f)
+            {
+                pillY = targetY;
+                pillH = targetH;
+                Invalidate();
+                return;
+            }
+            FluidClock.Run(dt =>
+            {
+                if (IsDisposed) return false;
+                bool m1, m2;
+                pillY = FluidClock.Lerp(pillY, entries[selectedIndex].Bounds.Y, 20f, dt, out m1);
+                pillH = FluidClock.Lerp(pillH, entries[selectedIndex].Bounds.Height, 20f, dt, out m2);
+                Invalidate();
+                return m1 || m2;
+            });
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            ComputeLayout();
+            if (selectedIndex >= 0 && selectedIndex < entries.Count)
+            {
+                pillY = entries[selectedIndex].Bounds.Y;
+                pillH = entries[selectedIndex].Bounds.Height;
+            }
+            Invalidate();
+        }
+
+        void ComputeLayout()
+        {
+            int y = Theme.S(4);
+            int itemH = Theme.S(33);
+            int w = Math.Max(80, Width - Theme.S(8));
+            for (int i = 0; i < entries.Count; i++)
+            {
+                if (!string.IsNullOrEmpty(entries[i].Group))
+                    y += (i == 0 ? Theme.S(2) : Theme.S(10)) + Theme.S(18);
+                entries[i].Bounds = new Rectangle(Theme.S(4), y, w, itemH);
+                y += itemH + Theme.S(2);
+            }
+        }
+
+        void AnimateHovers()
+        {
+            FluidClock.Run(dt =>
+            {
+                if (IsDisposed) return false;
+                bool any = false;
+                for (int i = 0; i < entries.Count && i < hoverAlpha.Length; i++)
+                {
+                    bool m;
+                    float target = (i == hoverIndex && i != selectedIndex) ? 1f : 0f;
+                    hoverAlpha[i] = FluidClock.Lerp(hoverAlpha[i], target, 18f, dt, out m);
+                    if (m) any = true;
+                }
+                Invalidate();
+                return any;
+            });
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int hit = -1;
+            for (int i = 0; i < entries.Count; i++)
+                if (entries[i].Bounds.Contains(e.Location)) { hit = i; break; }
+            Cursor = hit >= 0 ? Cursors.Hand : Cursors.Default;
+            if (hit != hoverIndex) { hoverIndex = hit; AnimateHovers(); }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (hoverIndex != -1) { hoverIndex = -1; AnimateHovers(); }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            for (int i = 0; i < entries.Count; i++)
+            {
+                if (entries[i].Bounds.Contains(e.Location))
+                {
+                    if (PageSelected != null) PageSelected(entries[i].Key);
+                    return;
+                }
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(Theme.Sidebar);
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            e.Graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+            // Hover pill halus untuk item yang sedang dilewati kursor
+            for (int i = 0; i < entries.Count && i < hoverAlpha.Length; i++)
+            {
+                if (hoverAlpha[i] <= 0.01f) continue;
+                Rectangle hr = entries[i].Bounds;
+                using (GraphicsPath hp = Theme.Round(hr, Theme.S(9)))
+                using (SolidBrush hb = new SolidBrush(Color.FromArgb((int)(145 * hoverAlpha[i]), 255, 255, 255)))
+                    e.Graphics.FillPath(hb, hp);
+            }
+
+            // Sliding Active Pill (meluncur mulus antar menu!)
+            if (selectedIndex >= 0 && selectedIndex < entries.Count)
+            {
+                if (pillY < 0f) { pillY = entries[selectedIndex].Bounds.Y; pillH = entries[selectedIndex].Bounds.Height; }
+                RectangleF activeR = new RectangleF(Theme.S(4), pillY, Math.Max(80, Width - Theme.S(8)), pillH);
+                RectangleF shadowR = new RectangleF(activeR.X, activeR.Y + 1.2f, activeR.Width, activeR.Height);
+
+                using (GraphicsPath sp = Theme.Round(shadowR, Theme.S(9)))
+                using (SolidBrush sb = new SolidBrush(Color.FromArgb(14, 20, 42, 80)))
+                    e.Graphics.FillPath(sb, sp);
+
+                using (GraphicsPath ap = Theme.Round(activeR, Theme.S(9)))
+                using (SolidBrush ab = new SolidBrush(Theme.Surface))
+                using (Pen ar = new Pen(Theme.Border, 1.0f))
+                {
+                    e.Graphics.FillPath(ab, ap);
+                    e.Graphics.DrawPath(ar, ap);
+                }
+
+                // Aksen bar vertikal tipis modern di sisi kiri pil aktif
+                Color barCol = entries[selectedIndex].Dot;
+                float barH = Theme.S(14);
+                using (GraphicsPath bp = Theme.Round(new RectangleF(activeR.X + Theme.S(6), activeR.Y + (activeR.Height - barH) / 2f, Theme.S(3), barH), 2f))
+                using (SolidBrush bb = new SolidBrush(barCol))
+                    e.Graphics.FillPath(bb, bp);
+            }
+
+            // Label grup kecil & teks tiap item
+            using (Font groupFont = Theme.Semi(7.4f))
+            using (Font normalFont = Theme.Font(9.1f))
+            using (Font activeFont = Theme.Semi(9.1f))
+            {
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    Entry en = entries[i];
+                    if (!string.IsNullOrEmpty(en.Group))
+                    {
+                        Rectangle gr = new Rectangle(Theme.S(16), en.Bounds.Y - Theme.S(18), Width - Theme.S(24), Theme.S(16));
+                        TextRenderer.DrawText(e.Graphics, en.Group.ToUpperInvariant(), groupFont, gr,
+                            Color.FromArgb(132, 146, 168),
+                            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                    }
+
+                    bool sel = (i == selectedIndex);
+                    int dotD = Theme.S(6);
+                    if (!sel)
+                    {
+                        using (SolidBrush dot = new SolidBrush(SkyTheme.Alpha(140, en.Dot)))
+                            e.Graphics.FillEllipse(dot, en.Bounds.X + Theme.S(13), en.Bounds.Y + (en.Bounds.Height - dotD) / 2, dotD, dotD);
+                    }
+
+                    Rectangle tr = new Rectangle(en.Bounds.X + Theme.S(26), en.Bounds.Y, en.Bounds.Width - Theme.S(32), en.Bounds.Height);
+                    TextRenderer.DrawText(e.Graphics, en.Label, sel ? activeFont : normalFont, tr,
+                        sel ? Theme.Text : Theme.Muted,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                }
+            }
+        }
+    }
+
+    // ---------- STAGE VIEWPORT DENGAN ANIMASI TRANSISI HALAMAN (SLIDE + CROSSFADE) ----------
+    class AnimatedPageHost : Panel
+    {
+        Bitmap fromSnap, toSnap;
+        float progress = 1f;
+        int slideDir = 1;
+        Control activePage;
+
+        public AnimatedPageHost()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = Theme.Back;
+        }
+
+        public void TransitionTo(Control next, int direction, bool animate)
+        {
+            if (next == null || next == activePage)
+            {
+                if (next != null && !next.Visible) next.Visible = true;
+                return;
+            }
+
+            if (!animate || activePage == null || Width < 80 || Height < 80 || !Visible)
+            {
+                foreach (Control c in Controls) c.Visible = (c == next);
+                activePage = next;
+                next.BringToFront();
+                Invalidate();
+                return;
+            }
+
+            // Potret halaman lama & halaman baru ke bitmap, lalu animasikan slide + fade 190ms yang sangat ringan
+            DisposeSnaps();
+            try
+            {
+                Rectangle rect = new Rectangle(0, 0, Width, Height);
+                fromSnap = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
+                activePage.DrawToBitmap(fromSnap, rect);
+
+                next.Bounds = activePage.Bounds;
+                next.Visible = true;
+                next.PerformLayout();
+                if (next is Page) ((Page)next).FitChildren();
+
+                toSnap = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
+                next.DrawToBitmap(toSnap, rect);
+
+                // Sembunyikan kontrol asli selama ~190ms transisi supaya 0 flicker WinForms
+                activePage.Visible = false;
+                next.Visible = false;
+                activePage = next;
+                slideDir = direction >= 0 ? 1 : -1;
+                progress = 0f;
+
+                FluidClock.Run(dt =>
+                {
+                    if (IsDisposed) return false;
+                    progress += dt / 0.19f;
+                    if (progress >= 1f)
+                    {
+                        progress = 1f;
+                        DisposeSnaps();
+                        if (activePage != null && !activePage.IsDisposed)
+                        {
+                            activePage.Visible = true;
+                            activePage.BringToFront();
+                        }
+                        Invalidate();
+                        return false;
+                    }
+                    Invalidate();
+                    return true;
+                });
+            }
+            catch
+            {
+                DisposeSnaps();
+                foreach (Control c in Controls) c.Visible = (c == next);
+                activePage = next;
+            }
+        }
+
+        void DisposeSnaps()
+        {
+            if (fromSnap != null) { fromSnap.Dispose(); fromSnap = null; }
+            if (toSnap != null) { toSnap.Dispose(); toSnap = null; }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) DisposeSnaps();
+            base.Dispose(disposing);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(Theme.Back);
+            if (progress >= 1f || toSnap == null) return;
+
+            // EaseOutCubic mulus untuk geser + crossfade
+            float t = 1f - (float)Math.Pow(1.0 - Math.Min(1.0, progress), 3.0);
+            float travel = Theme.S(18) * slideDir;
+
+            if (fromSnap != null && t < 0.75f)
+            {
+                float oldAlpha = Math.Max(0f, 1f - t * 1.45f);
+                DrawAlphaBitmap(e.Graphics, fromSnap, (int)(-travel * 0.45f * t), 0, oldAlpha);
+            }
+            DrawAlphaBitmap(e.Graphics, toSnap, 0, (int)(Theme.S(12) * (1f - t) * slideDir), Math.Min(1f, t * 1.15f));
+        }
+
+        static void DrawAlphaBitmap(Graphics g, Bitmap bmp, int dx, int dy, float alpha)
+        {
+            if (alpha <= 0.01f) return;
+            ColorMatrix cm = new ColorMatrix { Matrix33 = alpha };
+            using (ImageAttributes ia = new ImageAttributes())
+            {
+                ia.SetColorMatrix(cm, ColorMatrixFlag.Default, ColorAdjustType.Bitmap);
+                g.DrawImage(bmp, new Rectangle(dx, dy, bmp.Width, bmp.Height),
+                            0, 0, bmp.Width, bmp.Height, GraphicsUnit.Pixel, ia);
+            }
+        }
+    }
+
+    // ---------- TILE PRESET MINIMALIS DENGAN ANIMASI HOVER & PILIHAN FLUID ----------
     class PresetTile : Control
     {
-        public string TitleText = "";
-        public string SubText = "";
+        public string TitleText = "", SubText = "";
         public Color Accent = Theme.Blue;
-        public bool Selected;
-        bool hover;
+        bool selected, hover;
+        float selT, hovT;
+
+        public bool Selected
+        {
+            get { return selected; }
+            set { if (selected == value) return; selected = value; Animate(); }
+        }
 
         public PresetTile(string title, string sub, Color accent)
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            TitleText = title;
-            SubText = sub;
-            Accent = accent;
+            TitleText = title; SubText = sub; Accent = accent;
             Cursor = Cursors.Hand;
             BackColor = Theme.Back;
         }
 
-        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        void Animate()
+        {
+            FluidClock.Run(dt =>
+            {
+                if (IsDisposed) return false;
+                bool m1, m2;
+                selT = FluidClock.Lerp(selT, selected ? 1f : 0f, 18f, dt, out m1);
+                hovT = FluidClock.Lerp(hovT, hover ? 1f : 0f, 18f, dt, out m2);
+                Invalidate();
+                return m1 || m2;
+            });
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Animate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Animate(); base.OnMouseLeave(e); }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -176,198 +587,173 @@ namespace FridaySettings
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             e.Graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
-            int rad = Theme.S(16);
-            int lip = Theme.S(2);
-            Rectangle lipR = new Rectangle(1, 1 + lip, Width - 3, Height - 3 - lip);
-            Rectangle box = new Rectangle(1, 1, Width - 3, Height - 4 - lip);
-            Color fill = Selected ? Theme.SelectedBg : (hover ? Color.FromArgb(249, 252, 255) : Theme.Surface);
-            Color rim = Selected ? Accent : (hover ? Theme.Sky : Theme.Border);
+            float lift = hovT * 1.2f;
+            int rad = Theme.S(13);
+            RectangleF shadowR = new RectangleF(1.5f, 2.5f, Width - 4f, Height - 4f);
+            RectangleF box = new RectangleF(1f, 1.5f - lift, Width - 3f, Height - 4f);
 
-            using (GraphicsPath lp = Theme.Round(lipR, rad))
-            using (SolidBrush lb = new SolidBrush(Selected ? SkyTheme.Mix(Theme.Lip, Accent, 0.45) : SkyTheme.Alpha(160, Theme.Lip)))
-                e.Graphics.FillPath(lb, lp);
+            using (GraphicsPath sp = Theme.Round(shadowR, rad))
+            using (SolidBrush sb = new SolidBrush(Color.FromArgb((int)(10 + 12 * Math.Max(selT, hovT)), 20, 40, 78)))
+                e.Graphics.FillPath(sb, sp);
+
+            Color fill = SkyTheme.Mix(SkyTheme.Mix(Theme.Surface, Theme.SurfaceHover, hovT), Theme.SelectedBg, selT);
+            Color rim = SkyTheme.Mix(SkyTheme.Mix(Theme.Border, Theme.BorderFocus, hovT * 0.7f), Accent, selT);
 
             using (GraphicsPath cp = Theme.Round(box, rad))
             using (SolidBrush cb = new SolidBrush(fill))
-            using (Pen ep = new Pen(rim, Selected ? 2.1f : 1.3f))
+            using (Pen ep = new Pen(rim, 1.0f + selT * 0.6f))
             {
                 e.Graphics.FillPath(cb, cp);
                 e.Graphics.DrawPath(ep, cp);
             }
 
-            // Titik warna kategori di pojok kanan atas kartu
-            int dotD = Theme.S(9);
-            using (SolidBrush db = new SolidBrush(Selected ? Accent : SkyTheme.Alpha(140, Accent)))
-                e.Graphics.FillEllipse(db, Width - Theme.S(22), Theme.S(14), dotD, dotD);
+            // Indikator cincin / titik halus di pojok kanan atas
+            float dotR = Theme.S(4);
+            float cx = Width - Theme.S(18), cy = Theme.S(18) - lift;
+            using (SolidBrush db = new SolidBrush(SkyTheme.Alpha((int)(95 + 160 * selT), Accent)))
+                e.Graphics.FillEllipse(db, cx - dotR, cy - dotR, dotR * 2, dotR * 2);
+            if (selT > 0.1f)
+                using (Pen ring = new Pen(SkyTheme.Alpha((int)(110 * selT), Accent), 1.0f))
+                    e.Graphics.DrawEllipse(ring, cx - dotR - 3f, cy - dotR - 3f, (dotR + 3f) * 2, (dotR + 3f) * 2);
 
             int padX = Theme.S(14);
-            Rectangle titleR = new Rectangle(padX, Theme.S(11), Width - padX * 2 - Theme.S(10), Theme.S(24));
-            Rectangle subR = new Rectangle(padX, Theme.S(37), Width - padX * 2, Height - Theme.S(48));
+            int dy = (int)Math.Round(lift);
+            Rectangle titleR = new Rectangle(padX, Theme.S(11) - dy, Width - padX * 2 - Theme.S(12), Theme.S(22));
+            Rectangle subR = new Rectangle(padX, Theme.S(35) - dy, Width - padX * 2, Height - Theme.S(44));
 
-            TextRenderer.DrawText(e.Graphics, TitleText, Theme.Bold(9.8f), titleR, Theme.Text,
+            TextRenderer.DrawText(e.Graphics, TitleText, Theme.Semi(9.6f), titleR, Theme.Text,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-            TextRenderer.DrawText(e.Graphics, SubText, Theme.Font(8.5f), subR, Theme.Muted,
+            TextRenderer.DrawText(e.Graphics, SubText, Theme.Font(8.4f), subR, Theme.Muted,
                 TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
         }
     }
 
-    // Tombol kapsul murni turunan Control (BEBASKAN dari artefak tepi putih & dobel-render WinForms Button!)
+    // ---------- TOMBOL KAPSUL MODERN MINIMALIS (FLUID HOVER & PRESS) ----------
     class PillButton : Control
     {
         public bool Primary;
         public Color OuterColor = Theme.Surface;
         public Color CustomAccent = Color.Empty;
         bool hover, down;
+        float hovT, pressT;
 
         public PillButton()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Height = Theme.S(36);
-            Width = Theme.S(120);
+            Height = Theme.S(34);
+            Width = Theme.S(116);
             Cursor = Cursors.Hand;
-            Font = Theme.Semi(9.2f);
+            Font = Theme.Semi(9f);
             ForeColor = Theme.Text;
             BackColor = Theme.Surface;
         }
 
-        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hover = false; down = false; Invalidate(); base.OnMouseLeave(e); }
-        protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left && Enabled) { down = true; Invalidate(); } base.OnMouseDown(e); }
-        protected override void OnMouseUp(MouseEventArgs e) { if (down) { down = false; Invalidate(); } base.OnMouseUp(e); }
+        void Animate()
+        {
+            FluidClock.Run(dt =>
+            {
+                if (IsDisposed) return false;
+                bool m1, m2;
+                hovT = FluidClock.Lerp(hovT, hover ? 1f : 0f, 20f, dt, out m1);
+                pressT = FluidClock.Lerp(pressT, down ? 1f : 0f, 28f, dt, out m2);
+                Invalidate();
+                return m1 || m2;
+            });
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Animate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; down = false; Animate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left && Enabled) { down = true; Animate(); } base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { if (down) { down = false; Animate(); } base.OnMouseUp(e); }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            e.Graphics.Clear(Parent != null && Parent is CloudCard ? ((CloudCard)Parent).InnerColor : OuterColor);
+            Color bg = Parent is CloudCard ? ((CloudCard)Parent).InnerColor : OuterColor;
+            e.Graphics.Clear(bg);
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
 
-            int lip = Theme.S(2);
-            int dy = down ? lip : 0;
-            int h = Height - lip - 3;
-            int rad = h / 2;
-            Rectangle lipR = new Rectangle(1, 1 + lip, Width - 3, h);
-            Rectangle faceR = new Rectangle(1, 1 + dy, Width - 3, h);
+            float inset = pressT * 1.0f;
+            RectangleF faceR = new RectangleF(1f + inset, 1f + inset, Width - 3f - inset * 2f, Height - 3f - inset * 2f);
+            float rad = faceR.Height / 2f;
             Color accent = CustomAccent.IsEmpty ? Theme.Blue : CustomAccent;
-
-            if (!down && Enabled)
-                using (GraphicsPath lp = Theme.Round(lipR, rad))
-                using (SolidBrush lb = new SolidBrush(Primary ? Color.FromArgb(40, 94, 152) : SkyTheme.Alpha(175, Theme.Lip)))
-                    e.Graphics.FillPath(lb, lp);
 
             using (GraphicsPath fp = Theme.Round(faceR, rad))
             {
                 if (!Enabled)
                 {
                     using (SolidBrush sb = new SolidBrush(Theme.Surface2)) e.Graphics.FillPath(sb, fp);
-                    using (Pen pen = new Pen(Theme.Border, 1.2f)) e.Graphics.DrawPath(pen, fp);
+                    using (Pen pen = new Pen(Theme.Border, 1f)) e.Graphics.DrawPath(pen, fp);
                 }
                 else if (Primary)
                 {
-                    Color top = hover ? SkyTheme.Mix(Theme.Sky, Color.White, 0.16) : Theme.Sky;
-                    Color bot = hover ? SkyTheme.Mix(accent, Color.White, 0.10) : accent;
+                    Color top = SkyTheme.Mix(Theme.Sky, Color.White, hovT * 0.14);
+                    Color bot = SkyTheme.Mix(accent, Color.White, hovT * 0.10);
                     using (LinearGradientBrush gb = new LinearGradientBrush(faceR, top, bot, 90f))
                         e.Graphics.FillPath(gb, fp);
                 }
                 else
                 {
-                    using (SolidBrush sb = new SolidBrush(hover ? Theme.Surface2 : Theme.Surface))
-                        e.Graphics.FillPath(sb, fp);
-                    using (Pen pen = new Pen(hover ? Theme.Sky : Theme.Border, 1.3f))
-                        e.Graphics.DrawPath(pen, fp);
+                    Color fill = SkyTheme.Mix(Theme.Surface, Theme.Surface2, hovT * 0.75 + pressT * 0.25);
+                    Color rim = SkyTheme.Mix(Theme.Border, Theme.BorderFocus, hovT);
+                    using (SolidBrush sb = new SolidBrush(fill)) e.Graphics.FillPath(sb, fp);
+                    using (Pen pen = new Pen(rim, 1.0f)) e.Graphics.DrawPath(pen, fp);
                 }
             }
 
             Color textCol = !Enabled ? Theme.Muted : (Primary ? Color.White : ForeColor);
-            TextRenderer.DrawText(e.Graphics, Text, Font, faceR, textCol,
+            Rectangle tr = Rectangle.Round(faceR);
+            TextRenderer.DrawText(e.Graphics, Text, Font, tr, textCol,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
     }
 
-    // Item navigasi sidebar murni turunan Control (TIDAK AKAN PERNAH dobel teks / ghosting lagi!)
-    class NavItem : Control
-    {
-        public bool Selected;
-        public Color DotColor = Theme.Sky;
-        bool hover;
-
-        public NavItem()
-        {
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
-                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Height = Theme.S(36);
-            Cursor = Cursors.Hand;
-            Font = Theme.Semi(9.3f);
-            BackColor = Theme.Sidebar;
-            Margin = new Padding(0, 0, 0, Theme.S(2));
-        }
-
-        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            // Selalu bersihkan latar belakang dengan warna sidebar secara penuh!
-            e.Graphics.Clear(Theme.Sidebar);
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-
-            Rectangle r = new Rectangle(Theme.S(3), Theme.S(2), Width - Theme.S(6), Height - Theme.S(4));
-            int rad = r.Height / 2;
-            if (Selected)
-            {
-                using (GraphicsPath p = Theme.Round(r, rad))
-                using (SolidBrush b = new SolidBrush(Theme.Surface))
-                using (Pen pen = new Pen(Theme.Border, 1.3f))
-                { e.Graphics.FillPath(b, p); e.Graphics.DrawPath(pen, p); }
-            }
-            else if (hover)
-            {
-                using (GraphicsPath p = Theme.Round(r, rad))
-                using (SolidBrush b = new SolidBrush(Color.FromArgb(238, 245, 254)))
-                    e.Graphics.FillPath(b, p);
-            }
-
-            int dotD = Theme.S(8);
-            using (SolidBrush dot = new SolidBrush(Selected ? DotColor : SkyTheme.Alpha(155, DotColor)))
-                e.Graphics.FillEllipse(dot, Theme.S(16), (Height - dotD) / 2, dotD, dotD);
-
-            Rectangle textR = new Rectangle(Theme.S(32), 0, Width - Theme.S(38), Height);
-            TextRenderer.DrawText(e.Graphics, Text, Selected ? Theme.Bold(9.3f) : Font, textR,
-                Selected ? Theme.Text : Theme.Muted,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-        }
-    }
-
-    // Chip aturan interaktif yang mengukur lebarnya pada DPI aktual
+    // ---------- CHIP ATURAN INTERAKTIF DENGAN TRANSISI WARNA HALUS ----------
     class RuleChip : Control
     {
-        public bool Active;
+        bool active, hover;
+        float actT, hovT;
         public string RuleText = "";
-        bool hover;
 
-        public RuleChip(string label, string ruleText, bool active = false)
+        public bool Active
+        {
+            get { return active; }
+            set { if (active == value) return; active = value; Animate(); }
+        }
+
+        public RuleChip(string label, string ruleText, bool isActive = false)
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             Text = label;
             RuleText = ruleText;
-            Active = active;
+            active = isActive;
+            actT = isActive ? 1f : 0f;
             Cursor = Cursors.Hand;
-            Font = Theme.Semi(8.8f);
+            Font = Theme.Font(8.7f);
             BackColor = Theme.Surface;
-            Height = Theme.S(30);
-            UpdateChipWidth();
-            Margin = new Padding(0, 0, Theme.S(7), Theme.S(7));
+            Height = Theme.S(29);
+            Size sz = TextRenderer.MeasureText("✓ " + Text, Theme.Semi(8.7f));
+            Width = sz.Width + Theme.S(20);
+            Margin = new Padding(0, 0, Theme.S(6), Theme.S(6));
         }
 
-        void UpdateChipWidth()
+        void Animate()
         {
-            Size sz = TextRenderer.MeasureText("✓ " + Text, Font);
-            Width = sz.Width + Theme.S(22);
+            FluidClock.Run(dt =>
+            {
+                if (IsDisposed) return false;
+                bool m1, m2;
+                actT = FluidClock.Lerp(actT, active ? 1f : 0f, 18f, dt, out m1);
+                hovT = FluidClock.Lerp(hovT, hover ? 1f : 0f, 18f, dt, out m2);
+                Invalidate();
+                return m1 || m2;
+            });
         }
 
-        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
-        protected override void OnClick(EventArgs e) { Active = !Active; Invalidate(); base.OnClick(e); }
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Animate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Animate(); base.OnMouseLeave(e); }
+        protected override void OnClick(EventArgs e) { Active = !Active; base.OnClick(e); }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -375,25 +761,30 @@ namespace FridaySettings
             e.Graphics.Clear(bg);
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
 
-            Rectangle r = new Rectangle(1, 1, Width - 3, Height - 3);
-            Color fill = Active ? Theme.Blue : (hover ? Theme.Surface2 : Color.FromArgb(247, 250, 255));
-            using (GraphicsPath p = Theme.Round(r, r.Height / 2))
+            RectangleF r = new RectangleF(1f, 1f, Width - 3f, Height - 3f);
+            Color idleFill = SkyTheme.Mix(Color.FromArgb(247, 250, 255), Theme.Surface2, hovT);
+            Color fill = SkyTheme.Mix(idleFill, Theme.SelectedBg, actT);
+            Color rim = SkyTheme.Mix(SkyTheme.Mix(Theme.Border, Theme.BorderFocus, hovT * 0.6f), Theme.Blue, actT);
+
+            using (GraphicsPath p = Theme.Round(r, r.Height / 2f))
             using (SolidBrush b = new SolidBrush(fill))
-            using (Pen pen = new Pen(Active ? Theme.Blue : Theme.Border, 1.2f))
+            using (Pen pen = new Pen(rim, 1.0f + actT * 0.35f))
             {
                 e.Graphics.FillPath(b, p);
                 e.Graphics.DrawPath(pen, p);
             }
-            string display = (Active ? "✓ " : "+ ") + Text;
-            TextRenderer.DrawText(e.Graphics, display, Font, r, Active ? Color.White : Theme.Text,
+            string display = (active ? "✓ " : "+ ") + Text;
+            TextRenderer.DrawText(e.Graphics, display, active ? Theme.Semi(8.7f) : Font, Rectangle.Round(r),
+                active ? Theme.Blue : Theme.Text,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }
     }
 
-    // Sakelar on/off murni turunan Control (tanpa artefak kotak CheckBox)
+    // ---------- SAKELAR ON/OFF FLUID (KNOB MELUNCUR MULUS) ----------
     class ToggleSwitch : Control
     {
-        bool isChecked;
+        bool isChecked, hover;
+        float animT, hovT;
         public event EventHandler CheckedChanged;
 
         public bool Checked
@@ -403,7 +794,7 @@ namespace FridaySettings
             {
                 if (isChecked == value) return;
                 isChecked = value;
-                Invalidate();
+                Animate();
                 if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty);
             }
         }
@@ -412,16 +803,34 @@ namespace FridaySettings
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Size = new Size(Theme.S(48), Theme.S(26));
+            Size = new Size(Theme.S(44), Theme.S(24));
             Cursor = Cursors.Hand;
             BackColor = Theme.Surface;
         }
 
-        protected override void OnClick(EventArgs e)
+        public void SetInstant(bool value)
         {
-            Checked = !Checked;
-            base.OnClick(e);
+            isChecked = value;
+            animT = value ? 1f : 0f;
+            Invalidate();
         }
+
+        void Animate()
+        {
+            FluidClock.Run(dt =>
+            {
+                if (IsDisposed) return false;
+                bool m1, m2;
+                animT = FluidClock.Lerp(animT, isChecked ? 1f : 0f, 20f, dt, out m1);
+                hovT = FluidClock.Lerp(hovT, hover ? 1f : 0f, 18f, dt, out m2);
+                Invalidate();
+                return m1 || m2;
+            });
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Animate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Animate(); base.OnMouseLeave(e); }
+        protected override void OnClick(EventArgs e) { Checked = !Checked; base.OnClick(e); }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -429,25 +838,35 @@ namespace FridaySettings
             e.Graphics.Clear(bg);
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
 
-            Rectangle track = new Rectangle(1, 2, Width - 3, Height - 5);
-            using (GraphicsPath p = Theme.Round(track, track.Height / 2))
-            using (SolidBrush b = new SolidBrush(isChecked ? Theme.Blue : Theme.Surface2))
-            using (Pen pen = new Pen(isChecked ? Theme.Blue : Theme.Border, 1.2f))
+            RectangleF track = new RectangleF(1f, 2f, Width - 3f, Height - 5f);
+            Color offCol = SkyTheme.Mix(Theme.Surface2, Color.FromArgb(216, 226, 240), hovT);
+            Color trackCol = SkyTheme.Mix(offCol, Theme.Blue, animT);
+            Color rimCol = SkyTheme.Mix(Theme.Border, Theme.Blue, animT);
+
+            using (GraphicsPath p = Theme.Round(track, track.Height / 2f))
+            using (SolidBrush b = new SolidBrush(trackCol))
+            using (Pen pen = new Pen(rimCol, 1.0f))
             { e.Graphics.FillPath(b, p); e.Graphics.DrawPath(pen, p); }
 
-            int knobD = track.Height - Theme.S(6);
-            int x = isChecked ? track.Right - knobD - Theme.S(3) : track.Left + Theme.S(3);
-            int y = track.Top + (track.Height - knobD) / 2;
+            float knobD = track.Height - Theme.S(5);
+            float minX = track.X + Theme.S(2.5f == 0 ? 3 : 3);
+            float maxX = track.Right - knobD - Theme.S(3);
+            float kx = minX + (maxX - minX) * animT;
+            float ky = track.Y + (track.Height - knobD) / 2f;
+
+            using (SolidBrush sh = new SolidBrush(Color.FromArgb(24, 15, 30, 55)))
+                e.Graphics.FillEllipse(sh, kx, ky + 0.8f, knobD, knobD);
             using (SolidBrush knob = new SolidBrush(Color.White))
-                e.Graphics.FillEllipse(knob, x, y, knobD, knobD);
+                e.Graphics.FillEllipse(knob, kx, ky, knobD, knobD);
         }
     }
 
-    // Slider kapsul bersih
+    // ---------- SLIDER MINIMALIS FLUID (THUMB MEMBESAR HALUS SAAT DIPEGANG) ----------
     class SkySlider : Control
     {
         int val = 50;
-        bool dragging;
+        float visualVal = 50f, activeT;
+        bool dragging, hover;
         public event EventHandler ValueChanged;
 
         public int Value
@@ -458,7 +877,7 @@ namespace FridaySettings
                 int clamped = value < 0 ? 0 : value > 100 ? 100 : value;
                 if (val == clamped) return;
                 val = clamped;
-                Invalidate();
+                Animate();
                 if (ValueChanged != null) ValueChanged(this, EventArgs.Empty);
             }
         }
@@ -468,29 +887,44 @@ namespace FridaySettings
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             BackColor = Theme.Surface;
-            Height = Theme.S(28);
-            Width = Theme.S(240);
+            Height = Theme.S(26);
+            Width = Theme.S(236);
             Cursor = Cursors.Hand;
+        }
+
+        void Animate()
+        {
+            FluidClock.Run(dt =>
+            {
+                if (IsDisposed) return false;
+                bool m1, m2;
+                visualVal = FluidClock.Lerp(visualVal, val, dragging ? 34f : 20f, dt, out m1);
+                activeT = FluidClock.Lerp(activeT, (dragging || hover) ? 1f : 0f, 18f, dt, out m2);
+                Invalidate();
+                return m1 || m2;
+            });
         }
 
         void SetFromMouse(int mx)
         {
-            float pad = Theme.S(11);
+            float pad = Theme.S(10);
             float ratio = (mx - pad) / Math.Max(1f, Width - pad * 2f);
             Value = (int)Math.Round(ratio * 100f);
         }
 
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Animate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Animate(); base.OnMouseLeave(e); }
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
-            if (e.Button == MouseButtons.Left) { dragging = true; SetFromMouse(e.X); }
+            if (e.Button == MouseButtons.Left) { dragging = true; SetFromMouse(e.X); Animate(); }
         }
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
             if (dragging) SetFromMouse(e.X);
         }
-        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); dragging = false; }
+        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); dragging = false; Animate(); }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -498,24 +932,26 @@ namespace FridaySettings
             e.Graphics.Clear(bg);
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
 
-            float pad = Theme.S(11), cy = Height / 2f, w = Width - pad * 2f;
-            float th = Theme.S(7);
+            float pad = Theme.S(10), cy = Height / 2f, w = Width - pad * 2f;
+            float th = Theme.S(5);
             using (GraphicsPath track = SkyTheme.Round(pad, cy - th / 2f, w, th, th / 2f))
             using (SolidBrush tb = new SolidBrush(Theme.Surface2))
-            using (Pen tp = new Pen(Theme.Border, 1f))
-            { e.Graphics.FillPath(tb, track); e.Graphics.DrawPath(tp, track); }
+                e.Graphics.FillPath(tb, track);
 
-            float fillW = Math.Max(th, w * val / 100f);
+            float fillW = Math.Max(th, w * visualVal / 100f);
             using (GraphicsPath fill = SkyTheme.Round(pad, cy - th / 2f, fillW, th, th / 2f))
             using (LinearGradientBrush fb = new LinearGradientBrush(new RectangleF(pad - 1, cy - th, w + 2, th * 2), Theme.Sky, Theme.Blue, 0f))
                 e.Graphics.FillPath(fb, fill);
 
-            float kx = pad + w * val / 100f;
-            float kr = Theme.S(8);
-            using (SolidBrush shadow = new SolidBrush(Color.FromArgb(28, 25, 50, 88)))
-                e.Graphics.FillEllipse(shadow, kx - kr, cy - kr + 1.5f, kr * 2f, kr * 2f);
+            float kx = pad + w * visualVal / 100f;
+            float kr = Theme.S(6) + activeT * Theme.S(2);
+
+            if (activeT > 0.02f)
+                using (SolidBrush halo = new SolidBrush(SkyTheme.Alpha((int)(38 * activeT), Theme.Blue)))
+                    e.Graphics.FillEllipse(halo, kx - kr - 4f, cy - kr - 4f, (kr + 4f) * 2f, (kr + 4f) * 2f);
+
             using (SolidBrush knob = new SolidBrush(Color.White))
-            using (Pen kp = new Pen(Theme.Blue, 2.0f))
+            using (Pen kp = new Pen(Theme.Blue, 1.8f))
             {
                 e.Graphics.FillEllipse(knob, kx - kr, cy - kr, kr * 2f, kr * 2f);
                 e.Graphics.DrawEllipse(kp, kx - kr, cy - kr, kr * 2f, kr * 2f);
@@ -523,21 +959,22 @@ namespace FridaySettings
         }
     }
 
-    // Banner panggung maskot DPI-aware di pojok kiri atas
+    // ---------- KARTU PROFIL MASKOT RINGKAS & CLEAN DI SIDEBAR ----------
     class MascotStageBanner : Control
     {
         public MascotMood Mood = MascotMood.Idle;
         public string AssistantTitle = "Friday";
-        public string SubtitleText = "Klik maskot untuk menyapa!";
+        public string SubtitleText = "Siap menemanimu";
         readonly Timer anim = new Timer();
         readonly Stopwatch clock = new Stopwatch();
-        float lookX, lookY;
+        float lookX, lookY, hoverT;
+        bool hover;
 
         public MascotStageBanner()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Height = Theme.S(102);
+            Height = Theme.S(82);
             BackColor = Theme.Sidebar;
             Cursor = Cursors.Hand;
             clock.Start();
@@ -546,10 +983,11 @@ namespace FridaySettings
             {
                 if (!Visible || IsDisposed) return;
                 Point p = PointToClient(Cursor.Position);
-                float dx = Math.Max(-1f, Math.Min(1f, (p.X - Theme.S(40)) / 140f));
+                float dx = Math.Max(-1f, Math.Min(1f, (p.X - Theme.S(34)) / 140f));
                 float dy = Math.Max(-1f, Math.Min(1f, (p.Y - Height / 2f) / 110f));
-                lookX += (dx - lookX) * 0.28f;
-                lookY += (dy - lookY) * 0.28f;
+                lookX += (dx - lookX) * 0.25f;
+                lookY += (dy - lookY) * 0.25f;
+                hoverT += ((hover ? 1f : 0f) - hoverT) * 0.25f;
                 Invalidate();
             };
             anim.Start();
@@ -561,11 +999,14 @@ namespace FridaySettings
             base.Dispose(disposing);
         }
 
+        protected override void OnMouseEnter(EventArgs e) { hover = true; base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; base.OnMouseLeave(e); }
+
         protected override void OnClick(EventArgs e)
         {
             base.OnClick(e);
             Mood = Mood == MascotMood.Happy ? MascotMood.Listening : MascotMood.Happy;
-            SubtitleText = Mood == MascotMood.Happy ? "Siap menemanimu!" : "Telinga siap mendengar";
+            SubtitleText = Mood == MascotMood.Happy ? "Senang menyapamu!" : "Telinga siap mendengar";
             Invalidate();
         }
 
@@ -573,37 +1014,54 @@ namespace FridaySettings
         {
             e.Graphics.Clear(Theme.Sidebar);
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            e.Graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+            RectangleF cardR = new RectangleF(Theme.S(2), Theme.S(2), Width - Theme.S(5), Height - Theme.S(5));
+            int rad = Theme.S(14);
+            using (GraphicsPath cp = Theme.Round(cardR, rad))
+            {
+                using (LinearGradientBrush bg = new LinearGradientBrush(cardR,
+                           Color.FromArgb(246, 255, 255, 255),
+                           SkyTheme.Mix(Color.FromArgb(236, 245, 255), SkyTheme.SkySoft, 0.25 + hoverT * 0.2), 35f))
+                    e.Graphics.FillPath(bg, cp);
+                using (Pen rim = new Pen(SkyTheme.Mix(Theme.Border, Theme.BorderFocus, hoverT * 0.7), 1.0f))
+                    e.Graphics.DrawPath(rim, cp);
+            }
 
             float sc = Theme.DpiScale;
-            float logicalW = (Width - 4) / sc;
-            float logicalH = (Height - 4) / sc;
-            SkyTheme.DrawSkyCard(e.Graphics, 1f, 1f, logicalW, logicalH, 18f, sc, null, 62f);
-
             GraphicsState st = e.Graphics.Save();
             e.Graphics.ScaleTransform(sc, sc);
-            MascotAvatar.Draw(e.Graphics, 38f, logicalH * 0.54f, 21f, Mood, clock.Elapsed.TotalMilliseconds, lookX, lookY);
-            SkyTheme.DrawSparkle(e.Graphics, logicalW - 18f, 16f, 4.8f, Theme.Warn, (float)(clock.Elapsed.TotalMilliseconds / 18.0 % 360.0));
+            float cy = (Height / sc) * 0.50f;
+            using (SolidBrush halo = new SolidBrush(Color.FromArgb(35, Theme.Sky)))
+                e.Graphics.FillEllipse(halo, 13f, cy - 20f, 40f, 40f);
+            MascotAvatar.Draw(e.Graphics, 33f, cy + 1f, 16.5f, Mood, clock.Elapsed.TotalMilliseconds, lookX, lookY);
             e.Graphics.Restore(st);
 
-            int textLeft = Theme.S(72);
-            Rectangle titleR = new Rectangle(textLeft, Theme.S(18), Width - textLeft - Theme.S(14), Theme.S(26));
-            Rectangle subR = new Rectangle(textLeft, Theme.S(45), Width - textLeft - Theme.S(12), Height - Theme.S(54));
+            int textLeft = Theme.S(62);
+            Rectangle titleR = new Rectangle(textLeft, Theme.S(15), Width - textLeft - Theme.S(12), Theme.S(24));
+            Rectangle subR = new Rectangle(textLeft, Theme.S(39), Width - textLeft - Theme.S(10), Height - Theme.S(46));
 
-            TextRenderer.DrawText(e.Graphics, AssistantTitle, Theme.Bold(12.5f), titleR, Theme.Text,
+            TextRenderer.DrawText(e.Graphics, AssistantTitle, Theme.Bold(11.5f), titleR, Theme.Text,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-            TextRenderer.DrawText(e.Graphics, SubtitleText, Theme.Semi(8.4f), subR, Color.FromArgb(42, 68, 102),
+            TextRenderer.DrawText(e.Graphics, SubtitleText, Theme.Font(8.3f), subR, Theme.Muted,
                 TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
         }
     }
 
-    // Kartu karakter suara bersih & proporsional di semua DPI
+    // ---------- KARTU KARAKTER SUARA CLEAN & FLUID ----------
     class VoiceTile : Control
     {
         public string VoiceId, BadgeText, TitleText, DescText, Lang;
-        public bool Selected;
+        bool selected, hover;
+        float selT, hovT;
         public readonly PillButton PlayBtn;
         public readonly PillButton UseBtn;
-        bool hover;
+
+        public bool Selected
+        {
+            get { return selected; }
+            set { if (selected == value) return; selected = value; Animate(); }
+        }
 
         public VoiceTile(string id, string badge, string title, string desc, string lang)
         {
@@ -611,66 +1069,74 @@ namespace FridaySettings
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             VoiceId = id; BadgeText = badge; TitleText = title; DescText = desc; Lang = lang;
             BackColor = Theme.Back;
-            Width = Theme.S(250);
-            Height = Theme.S(136);
-            Margin = new Padding(0, 0, Theme.S(12), Theme.S(12));
+            Width = Theme.S(248);
+            Height = Theme.S(130);
 
-            PlayBtn = new PillButton { Text = "▶ Dengar", Width = Theme.S(102), Height = Theme.S(32) };
-            UseBtn = new PillButton { Text = "Pakai", Primary = true, Width = Theme.S(102), Height = Theme.S(32) };
+            PlayBtn = new PillButton { Text = "▶ Dengar", Height = Theme.S(30) };
+            UseBtn = new PillButton { Text = "Pakai", Primary = true, Height = Theme.S(30) };
             Controls.Add(PlayBtn);
             Controls.Add(UseBtn);
             LayoutButtons();
         }
 
-        protected override void OnResize(EventArgs e)
+        void Animate()
         {
-            base.OnResize(e);
-            LayoutButtons();
+            FluidClock.Run(dt =>
+            {
+                if (IsDisposed) return false;
+                bool m1, m2;
+                selT = FluidClock.Lerp(selT, selected ? 1f : 0f, 18f, dt, out m1);
+                hovT = FluidClock.Lerp(hovT, hover ? 1f : 0f, 18f, dt, out m2);
+                UpdateChildBg();
+                Invalidate();
+                return m1 || m2;
+            });
         }
+
+        protected override void OnResize(EventArgs e) { base.OnResize(e); LayoutButtons(); }
 
         void LayoutButtons()
         {
             if (PlayBtn == null || UseBtn == null) return;
-            int pad = Theme.S(14);
-            int gap = Theme.S(8);
-            int bw = Math.Max(Theme.S(82), (Width - pad * 2 - gap) / 2);
-            int by = Height - Theme.S(44);
-            PlayBtn.SetBounds(pad, by, bw, Theme.S(32));
-            UseBtn.SetBounds(pad + bw + gap, by, bw, Theme.S(32));
+            int pad = Theme.S(14), gap = Theme.S(8);
+            int bw = Math.Max(Theme.S(78), (Width - pad * 2 - gap) / 2);
+            int by = Height - Theme.S(41);
+            PlayBtn.SetBounds(pad, by, bw, Theme.S(30));
+            UseBtn.SetBounds(pad + bw + gap, by, bw, Theme.S(30));
             UpdateChildBg();
+        }
+
+        Color CurrentFill()
+        {
+            return SkyTheme.Mix(SkyTheme.Mix(Theme.Surface, Theme.SurfaceHover, hovT), Theme.SelectedBg, selT);
         }
 
         void UpdateChildBg()
         {
-            Color inner = Selected ? Theme.SelectedBg : (hover ? Color.FromArgb(249, 252, 255) : Theme.Surface);
+            Color inner = CurrentFill();
             PlayBtn.OuterColor = inner;
             UseBtn.OuterColor = inner;
             PlayBtn.Invalidate();
             UseBtn.Invalidate();
         }
 
-        protected override void OnMouseEnter(EventArgs e) { hover = true; UpdateChildBg(); Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hover = false; UpdateChildBg(); Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Animate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Animate(); base.OnMouseLeave(e); }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             e.Graphics.Clear(Theme.Back);
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            e.Graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
-            int rad = Theme.S(16);
-            int lip = Theme.S(2);
-            Rectangle lipR = new Rectangle(1, 1 + lip, Width - 3, Height - 3 - lip);
-            Rectangle box = new Rectangle(1, 1, Width - 3, Height - 4 - lip);
-            Color fill = Selected ? Theme.SelectedBg : (hover ? Color.FromArgb(249, 252, 255) : Theme.Surface);
-            Color rim = Selected ? Theme.Blue : (hover ? Theme.Sky : Theme.Border);
-
-            using (GraphicsPath lp = Theme.Round(lipR, rad))
-            using (SolidBrush lb = new SolidBrush(Selected ? SkyTheme.Mix(Theme.Lip, Theme.Blue, 0.45) : SkyTheme.Alpha(160, Theme.Lip)))
-                e.Graphics.FillPath(lb, lp);
+            int rad = Theme.S(13);
+            RectangleF box = new RectangleF(1f, 1f, Width - 3f, Height - 3.5f);
+            Color fill = CurrentFill();
+            Color rim = SkyTheme.Mix(SkyTheme.Mix(Theme.Border, Theme.BorderFocus, hovT * 0.7f), Theme.Blue, selT);
 
             using (GraphicsPath cp = Theme.Round(box, rad))
             using (SolidBrush cb = new SolidBrush(fill))
-            using (Pen ep = new Pen(rim, Selected ? 2.0f : 1.3f))
+            using (Pen ep = new Pen(rim, 1.0f + selT * 0.55f))
             {
                 e.Graphics.FillPath(cb, cp);
                 e.Graphics.DrawPath(ep, cp);
@@ -678,21 +1144,21 @@ namespace FridaySettings
 
             int pad = Theme.S(14);
             Color badgeCol = VoiceId.StartsWith("local:") ? Theme.Good : Theme.Blue;
-            TextRenderer.DrawText(e.Graphics, BadgeText + (Selected ? "  •  AKTIF" : ""), Theme.Bold(7.5f),
-                new Rectangle(pad, Theme.S(10), Width - pad * 2, Theme.S(16)), badgeCol,
+            TextRenderer.DrawText(e.Graphics, BadgeText + (selected ? "  •  AKTIF" : ""), Theme.Semi(7.3f),
+                new Rectangle(pad, Theme.S(10), Width - pad * 2, Theme.S(15)), badgeCol,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
-            TextRenderer.DrawText(e.Graphics, TitleText, Theme.Bold(10.2f),
-                new Rectangle(pad, Theme.S(28), Width - pad * 2, Theme.S(22)), Theme.Text,
+            TextRenderer.DrawText(e.Graphics, TitleText, Theme.Semi(9.8f),
+                new Rectangle(pad, Theme.S(27), Width - pad * 2, Theme.S(21)), Theme.Text,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
-            TextRenderer.DrawText(e.Graphics, DescText, Theme.Font(8.4f),
-                new Rectangle(pad, Theme.S(52), Width - pad * 2, Theme.S(36)), Theme.Muted,
+            TextRenderer.DrawText(e.Graphics, DescText, Theme.Font(8.3f),
+                new Rectangle(pad, Theme.S(49), Width - pad * 2, Theme.S(34)), Theme.Muted,
                 TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
         }
     }
 
-    // Meter gelombang mikrofon 12-band untuk uji mikrofon di Settings
+    // ---------- METER GELOMBANG MIKROFON CLEAN ----------
     class MicWavePreview : Control
     {
         public float[] Bands = new float[12];
@@ -703,7 +1169,7 @@ namespace FridaySettings
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Height = Theme.S(72);
+            Height = Theme.S(66);
             BackColor = Theme.Surface;
         }
 
@@ -711,139 +1177,75 @@ namespace FridaySettings
         {
             e.Graphics.Clear(Theme.Surface);
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            Rectangle r = new Rectangle(1, 1, Width - 3, Height - 3);
-            using (GraphicsPath p = Theme.Round(r, Theme.S(14)))
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(243, 248, 255)))
-            using (Pen pen = new Pen(Recording ? Theme.Blue : Theme.Border, 1.3f))
+            RectangleF r = new RectangleF(1f, 1f, Width - 3f, Height - 3f);
+            using (GraphicsPath p = Theme.Round(r, Theme.S(11)))
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(247, 250, 255)))
+            using (Pen pen = new Pen(Recording ? Theme.Blue : Theme.Border, 1.0f))
             { e.Graphics.FillPath(b, p); e.Graphics.DrawPath(pen, p); }
 
             int n = Bands != null && Bands.Length > 0 ? Bands.Length : 12;
-            float areaW = Math.Min(Theme.S(240), Width * 0.36f);
+            float areaW = Math.Min(Theme.S(220), Width * 0.34f);
             float step = areaW / n;
             float midY = Height / 2f;
             for (int i = 0; i < n; i++)
             {
                 float v = Bands != null && i < Bands.Length ? Bands[i] : 0.12f;
-                if (Recording && v < 0.15f) v = 0.25f + (i % 3) * 0.18f;
-                float bh = Math.Max(Theme.S(6), v * (Height * 0.58f));
-                float bx = Theme.S(18) + i * step;
+                if (Recording && v < 0.15f) v = 0.24f + (i % 3) * 0.16f;
+                float bh = Math.Max(Theme.S(5), v * (Height * 0.56f));
+                float bx = Theme.S(16) + i * step;
                 Color col = SkyTheme.Mix(Theme.Blue, Theme.Blush, i / (double)Math.Max(1, n - 1));
-                float bw = Math.Max(4f, step * 0.54f);
+                float bw = Math.Max(3.5f, step * 0.48f);
                 using (GraphicsPath bp = SkyTheme.Round(bx, midY - bh / 2f, bw, bh, bw / 2f))
                 using (SolidBrush bb = new SolidBrush(col))
                     e.Graphics.FillPath(bb, bp);
             }
 
-            int tx = (int)areaW + Theme.S(28);
-            TextRenderer.DrawText(e.Graphics, Caption, Theme.Semi(9f),
-                new Rectangle(tx, Theme.S(8), Width - tx - Theme.S(16), Height - Theme.S(16)),
+            int tx = (int)areaW + Theme.S(26);
+            TextRenderer.DrawText(e.Graphics, Caption, Theme.Font(8.9f),
+                new Rectangle(tx, Theme.S(6), Width - tx - Theme.S(16), Height - Theme.S(12)),
                 Theme.Text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
         }
     }
 
-    // Pemilih dropdown kapsul membulat (menggantikan ComboBox kotak kaku WinForms)
-    class RoundedCombo : Control
-    {
-        readonly List<string> items = new List<string>();
-        bool hover;
-
-        public RoundedCombo(IEnumerable<string> choices = null)
-        {
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
-                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Height = Theme.S(34);
-            Cursor = Cursors.Hand;
-            Font = Theme.Font(9.5f);
-            BackColor = Color.White;
-            if (choices != null) items.AddRange(choices);
-        }
-
-        public void AddChoice(string item)
-        {
-            if (!string.IsNullOrEmpty(item) && !items.Contains(item)) items.Add(item);
-        }
-
-        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
-
-        protected override void OnClick(EventArgs e)
-        {
-            base.OnClick(e);
-            if (items.Count == 0) return;
-            ContextMenuStrip menu = new ContextMenuStrip { Font = Theme.Font(9.5f), ShowImageMargin = false };
-            foreach (string choice in items)
-            {
-                string val = choice;
-                ToolStripMenuItem mi = new ToolStripMenuItem(val);
-                if (string.Equals(val, Text, StringComparison.OrdinalIgnoreCase))
-                    mi.Font = Theme.Bold(9.5f);
-                mi.Click += delegate { Text = val; Invalidate(); };
-                menu.Items.Add(mi);
-            }
-            menu.Show(this, new Point(Theme.S(4), Height));
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            Color outer = Parent is CloudCard ? ((CloudCard)Parent).InnerColor
-                        : (Parent != null ? Parent.BackColor : Theme.Surface);
-            e.Graphics.Clear(outer);
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-
-            Rectangle r = new Rectangle(1, 1, Width - 3, Height - 3);
-            using (GraphicsPath p = Theme.Round(r, r.Height / 2))
-            using (SolidBrush b = new SolidBrush(hover ? Color.FromArgb(248, 251, 255) : Color.White))
-            using (Pen pen = new Pen(hover ? Theme.Sky : Theme.Border, 1.3f))
-            {
-                e.Graphics.FillPath(b, p);
-                e.Graphics.DrawPath(pen, p);
-            }
-
-            Rectangle tr = new Rectangle(Theme.S(14), 0, Width - Theme.S(38), Height);
-            TextRenderer.DrawText(e.Graphics, Text, Font, tr, Theme.Text,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-
-            // Ikon chevron halus di sisi kanan kapsul
-            float cx = Width - Theme.S(18), cy = Height / 2f;
-            using (Pen ch = new Pen(Theme.Muted, 1.8f))
-            {
-                ch.StartCap = ch.EndCap = LineCap.Round;
-                e.Graphics.DrawLine(ch, cx - 4f, cy - 2f, cx, cy + 2.5f);
-                e.Graphics.DrawLine(ch, cx, cy + 2.5f, cx + 4f, cy - 2f);
-            }
-        }
-    }
-
-    // Kotak teks dengan bingkai membulat halus (menggantikan kotak hitam FixedSingle Win95)
+    // ---------- INPUT & DROPDOWN MINIMALIS DENGAN ANIMASI FOKUS RING ----------
     class RoundedInput : Panel
     {
         public readonly TextBox Inner;
+        float focusT;
 
         public RoundedInput(bool multiline = false)
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             BackColor = Color.White;
-            Height = multiline ? Theme.S(120) : Theme.S(34);
-            Padding = new Padding(Theme.S(10), Theme.S(6), Theme.S(10), Theme.S(6));
+            Height = multiline ? Theme.S(118) : Theme.S(33);
+            Padding = new Padding(Theme.S(11), Theme.S(6), Theme.S(11), Theme.S(6));
 
             Inner = new TextBox
             {
                 BorderStyle = BorderStyle.None,
                 BackColor = Color.White,
                 ForeColor = Theme.Text,
-                Font = multiline ? new Font("Consolas", 9.5f) : Theme.Font(9.8f),
+                Font = multiline ? new Font("Consolas", 9.3f) : Theme.Font(9.4f),
                 Multiline = multiline,
                 Dock = DockStyle.Fill
             };
-            if (multiline)
-            {
-                Inner.ScrollBars = ScrollBars.Vertical;
-                Inner.AcceptsReturn = true;
-            }
-            Inner.GotFocus += (s, e) => Invalidate();
-            Inner.LostFocus += (s, e) => Invalidate();
+            if (multiline) { Inner.ScrollBars = ScrollBars.Vertical; Inner.AcceptsReturn = true; }
+            Inner.GotFocus += (s, e) => AnimateFocus(true);
+            Inner.LostFocus += (s, e) => AnimateFocus(false);
             Controls.Add(Inner);
+        }
+
+        void AnimateFocus(bool focused)
+        {
+            FluidClock.Run(dt =>
+            {
+                if (IsDisposed) return false;
+                bool m;
+                focusT = FluidClock.Lerp(focusT, focused ? 1f : 0f, 18f, dt, out m);
+                Invalidate();
+                return m;
+            });
         }
 
         public override string Text
@@ -858,11 +1260,21 @@ namespace FridaySettings
                         : (Parent != null ? Parent.BackColor : Theme.Surface);
             e.Graphics.Clear(outer);
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            Rectangle r = new Rectangle(1, 1, Width - 3, Height - 3);
-            int rad = Inner.Multiline ? Theme.S(12) : r.Height / 2;
+
+            RectangleF r = new RectangleF(1.5f, 1.5f, Width - 4f, Height - 4f);
+            float rad = Inner.Multiline ? Theme.S(10) : Theme.S(9);
+
+            if (focusT > 0.02f)
+            {
+                RectangleF glowR = new RectangleF(0.5f, 0.5f, Width - 2f, Height - 2f);
+                using (GraphicsPath gp = Theme.Round(glowR, rad + 1.5f))
+                using (Pen gPen = new Pen(SkyTheme.Alpha((int)(55 * focusT), Theme.Sky), 2.2f))
+                    e.Graphics.DrawPath(gPen, gp);
+            }
+
             using (GraphicsPath p = Theme.Round(r, rad))
             using (SolidBrush b = new SolidBrush(Color.White))
-            using (Pen pen = new Pen(Inner.Focused ? Theme.Blue : Theme.Border, Inner.Focused ? 1.7f : 1.2f))
+            using (Pen pen = new Pen(SkyTheme.Mix(Theme.Border, Theme.Blue, focusT), 1.0f + focusT * 0.35f))
             {
                 e.Graphics.FillPath(b, p);
                 e.Graphics.DrawPath(pen, p);
@@ -870,6 +1282,91 @@ namespace FridaySettings
         }
     }
 
+    class RoundedCombo : Control
+    {
+        readonly List<string> items = new List<string>();
+        bool hover;
+        float hovT;
+
+        public RoundedCombo(IEnumerable<string> choices = null)
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Height = Theme.S(33);
+            Cursor = Cursors.Hand;
+            Font = Theme.Font(9.3f);
+            BackColor = Color.White;
+            if (choices != null) items.AddRange(choices);
+        }
+
+        public void AddChoice(string item)
+        {
+            if (!string.IsNullOrEmpty(item) && !items.Contains(item)) items.Add(item);
+        }
+
+        void Animate()
+        {
+            FluidClock.Run(dt =>
+            {
+                if (IsDisposed) return false;
+                bool m;
+                hovT = FluidClock.Lerp(hovT, hover ? 1f : 0f, 18f, dt, out m);
+                Invalidate();
+                return m;
+            });
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Animate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Animate(); base.OnMouseLeave(e); }
+
+        protected override void OnClick(EventArgs e)
+        {
+            base.OnClick(e);
+            if (items.Count == 0) return;
+            ContextMenuStrip menu = new ContextMenuStrip { Font = Theme.Font(9.3f), ShowImageMargin = false };
+            foreach (string choice in items)
+            {
+                string val = choice;
+                ToolStripMenuItem mi = new ToolStripMenuItem(val);
+                if (string.Equals(val, Text, StringComparison.OrdinalIgnoreCase))
+                    mi.Font = Theme.Semi(9.3f);
+                mi.Click += delegate { Text = val; Invalidate(); };
+                menu.Items.Add(mi);
+            }
+            menu.Show(this, new Point(Theme.S(2), Height));
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Color outer = Parent is CloudCard ? ((CloudCard)Parent).InnerColor
+                        : (Parent != null ? Parent.BackColor : Theme.Surface);
+            e.Graphics.Clear(outer);
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+
+            RectangleF r = new RectangleF(1.5f, 1.5f, Width - 4f, Height - 4f);
+            using (GraphicsPath p = Theme.Round(r, Theme.S(9)))
+            using (SolidBrush b = new SolidBrush(SkyTheme.Mix(Color.White, Theme.SurfaceHover, hovT)))
+            using (Pen pen = new Pen(SkyTheme.Mix(Theme.Border, Theme.BorderFocus, hovT), 1.0f))
+            {
+                e.Graphics.FillPath(b, p);
+                e.Graphics.DrawPath(pen, p);
+            }
+
+            Rectangle tr = new Rectangle(Theme.S(12), 0, Width - Theme.S(34), Height);
+            TextRenderer.DrawText(e.Graphics, Text, Font, tr, Theme.Text,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+
+            float cx = Width - Theme.S(16), cy = Height / 2f;
+            using (Pen ch = new Pen(Theme.Muted, 1.6f))
+            {
+                ch.StartCap = ch.EndCap = LineCap.Round;
+                e.Graphics.DrawLine(ch, cx - 3.8f, cy - 1.8f, cx, cy + 2.2f);
+                e.Graphics.DrawLine(ch, cx, cy + 2.2f, cx + 3.8f, cy - 1.8f);
+            }
+        }
+    }
+
+    // ---------- PENYIMPAN KONFIGURASI ATOMIK ----------
     class ConfigStore
     {
         public string Root, Path;
@@ -950,7 +1447,7 @@ namespace FridaySettings
         }
     }
 
-    // Halaman konten dengan header yang mengatur tingginya secara otomatis (bebas terpotong pada DPI tinggi)
+    // ---------- HALAMAN KONTEN MINIMALIS ----------
     class Page : Panel
     {
         public FlowLayoutPanel Body;
@@ -961,14 +1458,14 @@ namespace FridaySettings
             BackColor = Theme.Back;
             AutoScroll = false;
 
-            Panel header = new Panel { Dock = DockStyle.Top, Height = Theme.S(72), BackColor = Theme.Back };
+            Panel header = new Panel { Dock = DockStyle.Top, Height = Theme.S(68), BackColor = Theme.Back };
             Label h = new Label
             {
                 Text = title,
                 UseMnemonic = false,
                 ForeColor = Theme.Text,
                 BackColor = Theme.Back,
-                Font = Theme.Bold(18f),
+                Font = Theme.Semi(16.5f),
                 AutoSize = true,
                 Location = new Point(Theme.S(2), Theme.S(2))
             };
@@ -978,9 +1475,9 @@ namespace FridaySettings
                 UseMnemonic = false,
                 ForeColor = Theme.Muted,
                 BackColor = Theme.Back,
-                Font = Theme.Semi(9.2f),
+                Font = Theme.Font(9f),
                 AutoSize = true,
-                Location = new Point(Theme.S(4), Theme.S(40))
+                Location = new Point(Theme.S(3), Theme.S(37))
             };
             header.Controls.Add(h);
             header.Controls.Add(sub);
@@ -992,7 +1489,7 @@ namespace FridaySettings
                 FlowDirection = FlowDirection.TopDown,
                 WrapContents = false,
                 BackColor = Theme.Back,
-                Padding = new Padding(Theme.S(2), Theme.S(4), Theme.S(12), Theme.S(20))
+                Padding = new Padding(Theme.S(2), Theme.S(2), Theme.S(12), Theme.S(20))
             };
             Body.SizeChanged += delegate { FitChildren(); };
 
@@ -1008,11 +1505,12 @@ namespace FridaySettings
         }
     }
 
-    // Tombol kontrol jendela (Minimize & Close) tanpa kotak abu-abu kaku
+    // ---------- TOMBOL CHROME JENDELA CLEAN MINIMAL (ATAS TERANG) ----------
     class WindowCtrlBtn : Control
     {
         public bool Danger;
         bool hover;
+        float hovT;
 
         public WindowCtrlBtn(string symbol, bool danger)
         {
@@ -1020,37 +1518,48 @@ namespace FridaySettings
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             Text = symbol;
             Danger = danger;
-            Size = new Size(Theme.S(32), Theme.S(32));
+            Size = new Size(Theme.S(30), Theme.S(30));
             Cursor = Cursors.Hand;
+            BackColor = Theme.Back;
         }
 
-        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        void Animate()
+        {
+            FluidClock.Run(dt =>
+            {
+                if (IsDisposed) return false;
+                bool m;
+                hovT = FluidClock.Lerp(hovT, hover ? 1f : 0f, 20f, dt, out m);
+                Invalidate();
+                return m;
+            });
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Animate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Animate(); base.OnMouseLeave(e); }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            // Salin gradasi langit dari topbar induk agar menyatu sempurna
-            if (Parent != null)
-            {
-                using (LinearGradientBrush sky = new LinearGradientBrush(
-                           new Rectangle(-Left, -Top, Math.Max(1, Parent.Width), Math.Max(1, Parent.Height)),
-                           SkyTheme.SkyTop, SkyTheme.Mix(SkyTheme.SkyMid, Color.FromArgb(148, 195, 238), 0.5), 0f))
-                    e.Graphics.FillRectangle(sky, ClientRectangle);
-            }
+            e.Graphics.Clear(Theme.Back);
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            Rectangle r = new Rectangle(1, 1, Width - 3, Height - 3);
-            Color fill = hover ? (Danger ? Theme.Bad : Color.FromArgb(95, 255, 255, 255))
-                               : Color.FromArgb(48, 255, 255, 255);
-            using (SolidBrush b = new SolidBrush(fill))
-                e.Graphics.FillEllipse(b, r);
-            TextRenderer.DrawText(e.Graphics, Text, Theme.Semi(9.5f), r, Color.White,
+            RectangleF r = new RectangleF(1f, 1f, Width - 3f, Height - 3f);
+            if (hovT > 0.01f)
+            {
+                Color fill = Danger ? SkyTheme.Alpha((int)(235 * hovT), Theme.Bad)
+                                    : SkyTheme.Alpha((int)(210 * hovT), Theme.Surface2);
+                using (SolidBrush b = new SolidBrush(fill))
+                    e.Graphics.FillEllipse(b, r);
+            }
+            Color fg = (Danger && hovT > 0.45f) ? Color.White : Theme.Muted;
+            TextRenderer.DrawText(e.Graphics, Text, Theme.Semi(9.2f), Rectangle.Round(r), fg,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }
     }
 
+    // ---------- JENDELA UTAMA FRIDAY STUDIO (TRANSLUCENT + FLUID) ----------
     class SettingsForm : Form
     {
-        const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+        const int DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWA_SYSTEMBACKDROP_TYPE = 38;
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
         [DllImport("user32.dll")] static extern bool ReleaseCapture();
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, int wp, int lp);
@@ -1059,13 +1568,15 @@ namespace FridaySettings
 
         readonly ConfigStore store = new ConfigStore();
         readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
-        Panel content, sidebar, topbar;
+        AnimatedPageHost pageHost;
+        Panel sidebar, topbar;
+        FluidNavList navList;
         MascotStageBanner mascotBanner;
         Label status;
         readonly Dictionary<string, Page> pages = new Dictionary<string, Page>();
         readonly Dictionary<string, Control> fields = new Dictionary<string, Control>();
-        readonly List<NavItem> nav = new List<NavItem>();
         readonly List<string> pageOrder = new List<string>();
+        string currentPageKey = "";
 
         DataGridView apps, folders, hotkeys, moods, modes, schedule;
         TextBox deadlines, notes, rawJson, diagnostics;
@@ -1094,19 +1605,20 @@ namespace FridaySettings
         public SettingsForm()
         {
             Theme.DetectDpi();
-            AutoScaleMode = AutoScaleMode.None;   // Kita skalakan sendiri secara eksplisit & presisi dengan Theme.S(...)
+            AutoScaleMode = AutoScaleMode.None;
 
             Text = "Friday Studio — Settings";
             StartPosition = FormStartPosition.CenterScreen;
             Rectangle wa = Screen.PrimaryScreen.WorkingArea;
-            int targetW = Math.Min(Theme.S(1140), wa.Width - Theme.S(40));
-            int targetH = Math.Min(Theme.S(780), wa.Height - Theme.S(36));
+            int targetW = Math.Min(Theme.S(1120), wa.Width - Theme.S(40));
+            int targetH = Math.Min(Theme.S(760), wa.Height - Theme.S(36));
             Size = new Size(targetW, targetH);
-            MinimumSize = new Size(Math.Min(Theme.S(960), targetW), Math.Min(Theme.S(640), targetH));
+            MinimumSize = new Size(Math.Min(Theme.S(940), targetW), Math.Min(Theme.S(630), targetH));
 
             FormBorderStyle = FormBorderStyle.None;
             BackColor = Theme.Back;
-            Font = Theme.Font(9.5f);
+            Opacity = 0.965;      // Sedikit transparan halus sehingga nuansa desktop menembus lembut
+            Font = Theme.Font(9.4f);
             DoubleBuffered = true;
             MascotAvatar.EnsureAssets(store.Root);
             try { Icon = new Icon(System.IO.Path.Combine(store.Root, "friday.ico")); } catch { }
@@ -1120,7 +1632,7 @@ namespace FridaySettings
         {
             base.OnShown(e);
             ApplyDwm();
-            ShowPage("Personality");
+            ShowPage("Personality", true);
             Task t1 = RefreshOllamaModelsAsync();
             Task t2 = RefreshMemoriesAsync();
         }
@@ -1133,47 +1645,95 @@ namespace FridaySettings
 
         void ApplyDwm()
         {
-            try { int corner = 2; DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, 4); }
+            try
+            {
+                int corner = 2;     // DWMWCP_ROUND (sudut bundar native Windows 11 + bayangan DWM lembut)
+                int backdrop = 3;   // DWMSBT_TRANSIENTWINDOW (Acrylic) bila didukung
+                DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, 4);
+                DwmSetWindowAttribute(Handle, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, 4);
+            }
             catch { }
+        }
+
+        // Memungkinkan resize halus dari pojok kanan bawah jendela tanpa border
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg == 0x0084 && (int)m.Result == 1)  // WM_NCHITTEST == HTCLIENT
+            {
+                Point p = PointToClient(new Point(m.LParam.ToInt32() & 0xFFFF, m.LParam.ToInt32() >> 16));
+                int grip = Theme.S(14);
+                if (p.X >= Width - grip && p.Y >= Height - grip) m.Result = (IntPtr)17; // HTBOTTOMRIGHT
+            }
         }
 
         void BuildChrome()
         {
-            int topH = Theme.S(54);
-            topbar = new Panel { Dock = DockStyle.Top, Height = topH, BackColor = SkyTheme.SkyTop };
+            // Sidebar kiri utuh dari atas ke bawah (gaya macOS / Linear modern, bersih & tidak terbelah banner biru berat)
+            int sideW = Theme.S(240);
+            sidebar = new Panel
+            {
+                Dock = DockStyle.Left,
+                Width = sideW,
+                BackColor = Theme.Sidebar,
+                Padding = new Padding(Theme.S(12), Theme.S(14), Theme.S(12), Theme.S(12))
+            };
+            sidebar.Paint += (s, e) =>
+            {
+                using (Pen p = new Pen(Theme.Border, 1.0f))
+                    e.Graphics.DrawLine(p, sidebar.Width - 1, 0, sidebar.Width - 1, sidebar.Height);
+            };
+            sidebar.MouseDown += Drag;
+
+            mascotBanner = new MascotStageBanner { Dock = DockStyle.Top };
+            Panel spacer = new Panel { Dock = DockStyle.Top, Height = Theme.S(8), BackColor = Theme.Sidebar };
+
+            navList = new FluidNavList { Dock = DockStyle.Fill };
+            var items = new[]
+            {
+                new { Key = "Personality",    Label = "Personality & Gaya",   Dot = Theme.Blush, Group = "Studio AI" },
+                new { Key = "Voice",          Label = "Suara & Mikrofon",     Dot = Theme.Blue,  Group = "" },
+                new { Key = "Memory",         Label = "Memori & Fakta",       Dot = Theme.Good,  Group = "" },
+                new { Key = "General",        Label = "Identitas & Lokasi",   Dot = Theme.Sky,   Group = "Asisten" },
+                new { Key = "Listening",      Label = "Kata Panggil",         Dot = Theme.Sky,   Group = "" },
+                new { Key = "Conversation",   Label = "Model & Obrolan",      Dot = Theme.Blue,  Group = "" },
+                new { Key = "Appearance",     Label = "Tampilan & Maskot",    Dot = Theme.Warn,  Group = "" },
+                new { Key = "Behavior",       Label = "Perilaku & Fokus",     Dot = Theme.Warn,  Group = "" },
+                new { Key = "Apps & folders", Label = "Aplikasi & Pintasan",  Dot = Theme.Sky,   Group = "Ruang Kerja" },
+                new { Key = "Schedule",       Label = "Jadwal Kuliah",        Dot = Theme.Good,  Group = "" },
+                new { Key = "Data",           Label = "Tugas & Catatan",      Dot = Theme.Blush, Group = "" },
+                new { Key = "Diagnostics",    Label = "Cek Kesehatan",        Dot = Theme.Good,  Group = "Sistem" },
+                new { Key = "Advanced",       Label = "JSON Lanjutan",        Dot = Theme.Muted, Group = "" },
+            };
+
+            foreach (var it in items)
+            {
+                pageOrder.Add(it.Key);
+                navList.AddEntry(it.Key, it.Label, it.Dot, it.Group);
+            }
+            navList.PageSelected += key => ShowPage(key, false);
+
+            sidebar.Controls.Add(navList);
+            sidebar.Controls.Add(spacer);
+            sidebar.Controls.Add(mascotBanner);
+
+            // Area kanan: Topbar drag tipis minimalis + AnimatedPageHost + Footer bersih
+            Panel rightPane = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Back };
+
+            int topH = Theme.S(46);
+            topbar = new Panel { Dock = DockStyle.Top, Height = topH, BackColor = Theme.Back };
             topbar.Paint += (s, e) =>
             {
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 e.Graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-                using (LinearGradientBrush sky = new LinearGradientBrush(topbar.ClientRectangle,
-                           SkyTheme.SkyTop, SkyTheme.Mix(SkyTheme.SkyMid, Color.FromArgb(148, 195, 238), 0.5), 0f))
-                    e.Graphics.FillRectangle(sky, topbar.ClientRectangle);
-
                 float cy = topbar.Height / 2f;
-                SkyTheme.DrawSparkle(e.Graphics, Theme.S(24), cy, Theme.S(7), Color.White);
-
-                // Gambar judul & subjudul langsung di canvas gradasi (anti tabrakan DPI & tanpa kotak latar!)
-                using (Font fTitle = Theme.Bold(12.5f))
-                using (Font fSub = Theme.Semi(9f))
-                {
-                    Size szTitle = TextRenderer.MeasureText(e.Graphics, "Friday Studio", fTitle);
-                    int titleX = Theme.S(38);
-                    TextRenderer.DrawText(e.Graphics, "Friday Studio", fTitle,
-                        new Rectangle(titleX, 0, szTitle.Width + Theme.S(8), topbar.Height),
-                        Color.White, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-
-                    int dotX = titleX + szTitle.Width + Theme.S(10);
-                    using (SolidBrush sep = new SolidBrush(Color.FromArgb(165, 255, 255, 255)))
-                        e.Graphics.FillEllipse(sep, dotX, cy - 2f, 4f, 4f);
-
-                    TextRenderer.DrawText(e.Graphics, "Teman AI Lokal & Kontrol Laptop", fSub,
-                        new Rectangle(dotX + Theme.S(14), 0, Theme.S(360), topbar.Height),
-                        Color.FromArgb(236, 246, 255),
-                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-                }
-
-                using (Pen div = new Pen(Color.FromArgb(95, 255, 255, 255), 1f))
-                    e.Graphics.DrawLine(div, 0, topbar.Height - 1, topbar.Width, topbar.Height - 1);
+                SkyTheme.DrawSparkle(e.Graphics, Theme.S(28), cy, Theme.S(5), Theme.Sky);
+                TextRenderer.DrawText(e.Graphics, "Friday Studio", Theme.Semi(9.2f),
+                    new Rectangle(Theme.S(40), 0, Theme.S(115), topbar.Height),
+                    Theme.Text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                TextRenderer.DrawText(e.Graphics, "Pengaturan lokal & kepribadian asisten", Theme.Font(8.6f),
+                    new Rectangle(Theme.S(152), 0, Theme.S(320), topbar.Height),
+                    Theme.Muted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             };
             topbar.MouseDown += Drag;
 
@@ -1182,89 +1742,24 @@ namespace FridaySettings
             close.Click += delegate { Close(); };
             min.Click += delegate { WindowState = FormWindowState.Minimized; };
             int btnY = (topH - close.Height) / 2;
-            close.Location = new Point(Width - Theme.S(46), btnY);
-            min.Location = new Point(Width - Theme.S(86), btnY);
+            close.Location = new Point(rightPane.Width - Theme.S(44), btnY);
+            min.Location = new Point(rightPane.Width - Theme.S(80), btnY);
             close.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             min.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             topbar.Controls.Add(close);
             topbar.Controls.Add(min);
-            Controls.Add(topbar);
 
-            int sideW = Theme.S(246);
-            sidebar = new Panel
-            {
-                Dock = DockStyle.Left,
-                Width = sideW,
-                BackColor = Theme.Sidebar,
-                Padding = new Padding(Theme.S(12), Theme.S(12), Theme.S(12), Theme.S(10))
-            };
-            sidebar.Paint += (s, e) =>
-            {
-                using (Pen p = new Pen(Theme.Border, 1.2f))
-                    e.Graphics.DrawLine(p, sidebar.Width - 1, 0, sidebar.Width - 1, sidebar.Height);
-            };
-
-            mascotBanner = new MascotStageBanner { Dock = DockStyle.Top };
-            Panel spacer = new Panel { Dock = DockStyle.Top, Height = Theme.S(10), BackColor = Theme.Sidebar };
-
-            FlowLayoutPanel menu = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                FlowDirection = FlowDirection.TopDown,
-                WrapContents = false,
-                AutoScroll = true,
-                BackColor = Theme.Sidebar
-            };
-
-            var items = new[]
-            {
-                new { Key = "Personality",    Label = "Personality & Gaya",   Dot = Theme.Blush },
-                new { Key = "Voice",          Label = "Suara & Mikrofon",     Dot = Theme.Blue },
-                new { Key = "Memory",         Label = "Memori & Fakta",       Dot = Theme.Good },
-                new { Key = "General",        Label = "Identitas & Lokasi",   Dot = Theme.Sky },
-                new { Key = "Listening",      Label = "Kata Panggil",         Dot = Theme.Sky },
-                new { Key = "Conversation",   Label = "Model & Obrolan",      Dot = Theme.Blue },
-                new { Key = "Appearance",     Label = "Tampilan & Maskot",    Dot = Theme.Warn },
-                new { Key = "Behavior",       Label = "Perilaku & Fokus",     Dot = Theme.Warn },
-                new { Key = "Apps & folders", Label = "Aplikasi & Pintasan",  Dot = Theme.Sky },
-                new { Key = "Schedule",       Label = "Jadwal Kuliah",        Dot = Theme.Good },
-                new { Key = "Data",           Label = "Tugas & Catatan",      Dot = Theme.Blush },
-                new { Key = "Diagnostics",    Label = "Cek Kesehatan",        Dot = Theme.Good },
-                new { Key = "Advanced",       Label = "JSON Lanjutan",        Dot = Theme.Muted },
-            };
-
-            menu.SizeChanged += delegate
-            {
-                int itemW = Math.Max(140, menu.ClientSize.Width - Theme.S(4));
-                foreach (Control c in menu.Controls) c.Width = itemW;
-            };
-
-            foreach (var it in items)
-            {
-                string key = it.Key;
-                pageOrder.Add(key);
-                NavItem b = new NavItem { Text = it.Label, DotColor = it.Dot, Width = sideW - Theme.S(28) };
-                b.Click += delegate { ShowPage(key); };
-                nav.Add(b);
-                menu.Controls.Add(b);
-            }
-
-            sidebar.Controls.Add(menu);
-            sidebar.Controls.Add(spacer);
-            sidebar.Controls.Add(mascotBanner);
-            Controls.Add(sidebar);
-
-            int botH = Theme.S(64);
+            int botH = Theme.S(58);
             Panel bottom = new Panel
             {
                 Dock = DockStyle.Bottom,
                 Height = botH,
                 BackColor = Theme.Surface,
-                Padding = new Padding(Theme.S(22), Theme.S(12), Theme.S(22), Theme.S(12))
+                Padding = new Padding(Theme.S(28), Theme.S(11), Theme.S(24), Theme.S(11))
             };
             bottom.Paint += (s, e) =>
             {
-                using (Pen p = new Pen(Theme.Border, 1.2f))
+                using (Pen p = new Pen(Theme.Border, 1.0f))
                     e.Graphics.DrawLine(p, 0, 0, bottom.Width, 0);
             };
 
@@ -1274,7 +1769,7 @@ namespace FridaySettings
                 UseMnemonic = false,
                 ForeColor = Theme.Muted,
                 BackColor = Theme.Surface,
-                Font = Theme.Semi(9f),
+                Font = Theme.Font(8.8f),
                 AutoEllipsis = true,
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleLeft
@@ -1282,8 +1777,8 @@ namespace FridaySettings
 
             PillButton restart = new PillButton
             {
-                Text = "Simpan & Restart Friday",
-                Width = Theme.S(204),
+                Text = "Simpan & Terapkan",
+                Width = Theme.S(172),
                 Dock = DockStyle.Right,
                 Primary = true,
                 OuterColor = Theme.Surface
@@ -1293,7 +1788,7 @@ namespace FridaySettings
             PillButton save = new PillButton
             {
                 Text = "Simpan",
-                Width = Theme.S(112),
+                Width = Theme.S(102),
                 Dock = DockStyle.Right,
                 OuterColor = Theme.Surface
             };
@@ -1303,16 +1798,20 @@ namespace FridaySettings
             bottom.Controls.Add(save);
             bottom.Controls.Add(gap);
             bottom.Controls.Add(restart);
-            Controls.Add(bottom);
 
-            content = new Panel
+            pageHost = new AnimatedPageHost
             {
                 Dock = DockStyle.Fill,
-                Padding = new Padding(Theme.S(28), Theme.S(18), Theme.S(20), Theme.S(8)),
+                Padding = new Padding(Theme.S(28), Theme.S(6), Theme.S(18), Theme.S(8)),
                 BackColor = Theme.Back
             };
-            Controls.Add(content);
-            content.BringToFront();
+
+            rightPane.Controls.Add(pageHost);
+            rightPane.Controls.Add(bottom);
+            rightPane.Controls.Add(topbar);
+
+            Controls.Add(rightPane);
+            Controls.Add(sidebar);
         }
 
         void Drag(object sender, MouseEventArgs e)
@@ -1349,24 +1848,29 @@ namespace FridaySettings
         {
             Page p = new Page(title, subtitle) { Visible = false };
             pages[key] = p;
-            content.Controls.Add(p);
+            pageHost.Controls.Add(p);
         }
 
-        void ShowPage(string key)
+        void ShowPage(string key, bool instant = false)
         {
-            foreach (KeyValuePair<string, Page> p in pages) p.Value.Visible = p.Key == key;
-            for (int i = 0; i < nav.Count; i++) { nav[i].Selected = pageOrder[i] == key; nav[i].Invalidate(); }
-            pages[key].BringToFront();
+            if (!pages.ContainsKey(key)) return;
+            int oldIdx = pageOrder.IndexOf(currentPageKey);
+            int newIdx = pageOrder.IndexOf(key);
+            int dir = (oldIdx < 0 || newIdx >= oldIdx) ? 1 : -1;
+            currentPageKey = key;
+            navList.SelectKey(key, instant);
             pages[key].FitChildren();
+            pageHost.TransitionTo(pages[key], dir, !instant);
         }
 
-        CloudCard Card(Page p, string title, string hint, int logicalHeight = 76)
+        CloudCard Card(Page p, string title, string hint, int logicalHeight = 72)
         {
             CloudCard card = new CloudCard
             {
                 Height = Theme.S(logicalHeight),
                 Width = Theme.S(780),
-                Margin = new Padding(0, 0, 0, Theme.S(10))
+                Interactive = true,
+                Margin = new Padding(0, 0, 0, Theme.S(8))
             };
             Label t = new Label
             {
@@ -1374,7 +1878,7 @@ namespace FridaySettings
                 UseMnemonic = false,
                 ForeColor = Theme.Text,
                 BackColor = Theme.Surface,
-                Font = Theme.Semi(10.2f),
+                Font = Theme.Semi(9.8f),
                 AutoSize = true,
                 Location = new Point(Theme.S(18), Theme.S(13))
             };
@@ -1384,9 +1888,9 @@ namespace FridaySettings
                 UseMnemonic = false,
                 ForeColor = Theme.Muted,
                 BackColor = Theme.Surface,
-                Font = Theme.Font(8.6f),
+                Font = Theme.Font(8.4f),
                 AutoSize = true,
-                Location = new Point(Theme.S(18), Theme.S(39))
+                Location = new Point(Theme.S(18), Theme.S(37))
             };
             card.Controls.Add(t);
             card.Controls.Add(h);
@@ -1398,12 +1902,11 @@ namespace FridaySettings
         {
             CloudCard card = Card(p, title, hint);
             Control input;
-            int boxW = Theme.S(272);
+            int boxW = Theme.S(264);
             if (choices != null)
             {
-                RoundedCombo c = new RoundedCombo(choices);
-                c.Tag = fallback;
-                c.SetBounds(card.Width - boxW - Theme.S(20), Theme.S(20), boxW, Theme.S(34));
+                RoundedCombo c = new RoundedCombo(choices) { Tag = fallback };
+                c.SetBounds(card.Width - boxW - Theme.S(18), Theme.S(19), boxW, Theme.S(33));
                 c.Anchor = AnchorStyles.Top | AnchorStyles.Right;
                 card.Controls.Add(c);
                 fields[key] = c;
@@ -1412,7 +1915,7 @@ namespace FridaySettings
             else
             {
                 RoundedInput ri = new RoundedInput(false);
-                ri.SetBounds(card.Width - boxW - Theme.S(20), Theme.S(20), boxW, Theme.S(34));
+                ri.SetBounds(card.Width - boxW - Theme.S(18), Theme.S(19), boxW, Theme.S(33));
                 ri.Anchor = AnchorStyles.Top | AnchorStyles.Right;
                 ri.Inner.Tag = fallback;
                 card.Controls.Add(ri);
@@ -1429,7 +1932,7 @@ namespace FridaySettings
             {
                 Tag = textFlag ? "flag" : "bool",
                 Checked = fallback,
-                Location = new Point(card.Width - Theme.S(68), Theme.S(24)),
+                Location = new Point(card.Width - Theme.S(64), Theme.S(24)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right
             };
             card.Controls.Add(t);
@@ -1441,17 +1944,16 @@ namespace FridaySettings
         {
             Page p = pages["Personality"];
 
-            p.Body.Controls.Add(SectionLabel("1. Pilih Gaya Dasar Kepribadian"));
+            p.Body.Controls.Add(SectionLabel("Gaya Dasar Kepribadian"));
 
-            // TableLayoutPanel 4 kolom proporsional: selalu rata sempurna & teks tidak pernah kepotong
             TableLayoutPanel presetGrid = new TableLayoutPanel
             {
                 ColumnCount = 4,
                 RowCount = 1,
-                Height = Theme.S(112),
+                Height = Theme.S(104),
                 Width = Theme.S(780),
                 BackColor = Theme.Back,
-                Margin = new Padding(0, 0, 0, Theme.S(12))
+                Margin = new Padding(0, 0, 0, Theme.S(10))
             };
             for (int c = 0; c < 4; c++)
                 presetGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
@@ -1473,7 +1975,7 @@ namespace FridaySettings
                 PresetTile tile = new PresetTile(pr.Title, pr.Sub, pr.Col)
                 {
                     Dock = DockStyle.Fill,
-                    Margin = new Padding(i == 0 ? 0 : Theme.S(5), 0, i == 3 ? 0 : Theme.S(5), 0)
+                    Margin = new Padding(i == 0 ? 0 : Theme.S(4), 0, i == 3 ? 0 : Theme.S(4), 0)
                 };
                 tile.Click += delegate
                 {
@@ -1491,59 +1993,59 @@ namespace FridaySettings
             }
             p.Body.Controls.Add(presetGrid);
 
-            // Kartu 2: Slider Sifat
+            // Kartu Slider Sifat
             CloudCard sliderCard = new CloudCard
             {
-                Height = Theme.S(186),
+                Height = Theme.S(174),
                 Width = Theme.S(780),
-                Margin = new Padding(0, 0, 0, Theme.S(12))
+                Margin = new Padding(0, 0, 0, Theme.S(10))
             };
             Label slTitle = new Label
             {
-                Text = "2. Racik Takaran Sifat",
+                Text = "Takaran Sifat",
                 UseMnemonic = false,
                 BackColor = Theme.Surface,
                 ForeColor = Theme.Text,
-                Font = Theme.Bold(10.2f),
+                Font = Theme.Semi(9.8f),
                 AutoSize = true,
-                Location = new Point(Theme.S(18), Theme.S(13))
+                Location = new Point(Theme.S(18), Theme.S(12))
             };
             sliderCard.Controls.Add(slTitle);
 
-            warmthSlider = AddTraitRow(sliderCard, Theme.S(44),  "Kehangatan",      "Lugas  ↔  Sangat Lembut", 55);
-            lengthSlider = AddTraitRow(sliderCard, Theme.S(78),  "Panjang Balasan", "Singkat  ↔  Mengalir",    50);
-            askSlider    = AddTraitRow(sliderCard, Theme.S(112), "Tanya Balik",     "Jarang  ↔  Aktif Menggali", 35);
-            humorSlider  = AddTraitRow(sliderCard, Theme.S(146), "Gaya Humor",      "Serius  ↔  Suka Bercanda", 50);
+            warmthSlider = AddTraitRow(sliderCard, Theme.S(40),  "Kehangatan",      "Lugas  ↔  Lembut",       55);
+            lengthSlider = AddTraitRow(sliderCard, Theme.S(72),  "Panjang Balasan", "Singkat  ↔  Mengalir",   50);
+            askSlider    = AddTraitRow(sliderCard, Theme.S(104), "Tanya Balik",     "Jarang  ↔  Aktif",       35);
+            humorSlider  = AddTraitRow(sliderCard, Theme.S(136), "Gaya Humor",      "Serius  ↔  Bercanda",    50);
             p.Body.Controls.Add(sliderCard);
 
-            // Kartu 3: Chip Aturan & Kebiasaan Khusus
+            // Kartu Chip Aturan
             CloudCard chipCard = new CloudCard
             {
-                Height = Theme.S(172),
+                Height = Theme.S(164),
                 Width = Theme.S(780),
-                Margin = new Padding(0, 0, 0, Theme.S(12))
+                Margin = new Padding(0, 0, 0, Theme.S(10))
             };
             Label chTitle = new Label
             {
-                Text = "3. Aturan & Kebiasaan Khusus (Klik chip untuk aktif / nonaktif)",
+                Text = "Aturan & Kebiasaan Khusus",
                 UseMnemonic = false,
                 BackColor = Theme.Surface,
                 ForeColor = Theme.Text,
-                Font = Theme.Bold(10.2f),
+                Font = Theme.Semi(9.8f),
                 AutoSize = true,
-                Location = new Point(Theme.S(18), Theme.S(13))
+                Location = new Point(Theme.S(18), Theme.S(12))
             };
             FlowLayoutPanel chipFlow = new FlowLayoutPanel
             {
-                Location = new Point(Theme.S(18), Theme.S(40)),
-                Size = new Size(chipCard.Width - Theme.S(36), Theme.S(78)),
+                Location = new Point(Theme.S(18), Theme.S(38)),
+                Size = new Size(chipCard.Width - Theme.S(36), Theme.S(74)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Theme.Surface
             };
 
             var defaultChips = new[]
             {
-                new { Label = "Jangan puitis / lebay",      Rule = "Hindari perumpamaan puitis, kalimat mutiara, atau gaya bahasa dramatis." },
+                new { Label = "Jangan puitis / lebay",       Rule = "Hindari perumpamaan puitis, kalimat mutiara, atau gaya bahasa dramatis." },
                 new { Label = "Tanpa saran kecuali diminta", Rule = "Saat dia curhat, dengarkan dulu dan jangan memberi solusi kecuali dia meminta saran." },
                 new { Label = "Berani beda pendapat",        Rule = "Berani tidak setuju secara santai kalau idenya merugikan kesehatan atau kuliahnya." },
                 new { Label = "Bantu latihan Inggris",       Rule = "Kalau dia mengajak latihan Bahasa Inggris, balas dalam Bahasa Inggris sehari-hari dan koreksi lembut bila salah." },
@@ -1557,19 +2059,19 @@ namespace FridaySettings
                 chipFlow.Controls.Add(rc);
             }
 
-            int btnAddW = Theme.S(168);
+            int btnAddW = Theme.S(154);
             customRuleInput = new RoundedInput(false)
             {
-                Location = new Point(Theme.S(18), Theme.S(124)),
-                Size = new Size(chipCard.Width - Theme.S(46) - btnAddW, Theme.S(34)),
+                Location = new Point(Theme.S(18), Theme.S(117)),
+                Size = new Size(chipCard.Width - Theme.S(44) - btnAddW, Theme.S(33)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
             PillButton addRuleBtn = new PillButton
             {
                 Text = "+ Tambah Aturan",
                 OuterColor = Theme.Surface,
-                Location = new Point(chipCard.Width - Theme.S(18) - btnAddW, Theme.S(123)),
-                Size = new Size(btnAddW, Theme.S(35)),
+                Location = new Point(chipCard.Width - Theme.S(18) - btnAddW, Theme.S(117)),
+                Size = new Size(btnAddW, Theme.S(33)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right
             };
             addRuleBtn.Click += delegate
@@ -1589,44 +2091,44 @@ namespace FridaySettings
             chipCard.Controls.Add(addRuleBtn);
             p.Body.Controls.Add(chipCard);
 
-            // Kartu 4: Editor knowledge/friday.md & Tes Balasan Ollama
+            // Kartu Editor Persona + Uji Balasan
             CloudCard editorCard = new CloudCard
             {
-                Height = Theme.S(300),
+                Height = Theme.S(288),
                 Width = Theme.S(780),
-                Margin = new Padding(0, 0, 0, Theme.S(12))
+                Margin = new Padding(0, 0, 0, Theme.S(10))
             };
             Label edTitle = new Label
             {
-                Text = "4. Isi Persona (knowledge/friday.md) & Coba Ajak Ngobrol",
+                Text = "Prompt Persona (knowledge/friday.md) & Uji Respons",
                 UseMnemonic = false,
                 BackColor = Theme.Surface,
                 ForeColor = Theme.Text,
-                Font = Theme.Bold(10.2f),
+                Font = Theme.Semi(9.8f),
                 AutoSize = true,
-                Location = new Point(Theme.S(18), Theme.S(13))
+                Location = new Point(Theme.S(18), Theme.S(12))
             };
             Label edHint = new Label
             {
-                Text = "Tips: bekukan isi persona ini selama kamu mengumpulkan dataset fine-tuning agar gayanya konsisten.",
+                Text = "Bekukan teks ini selama pengumpulan dataset fine-tuning agar gaya latihnya tetap konsisten.",
                 UseMnemonic = false,
                 BackColor = Theme.Surface,
                 ForeColor = Theme.Muted,
-                Font = Theme.Font(8.5f),
+                Font = Theme.Font(8.4f),
                 AutoSize = true,
-                Location = new Point(Theme.S(18), Theme.S(36))
+                Location = new Point(Theme.S(18), Theme.S(34))
             };
             personaEditor = new RoundedInput(true)
             {
-                Location = new Point(Theme.S(18), Theme.S(60)),
-                Size = new Size(editorCard.Width - Theme.S(36), Theme.S(134)),
+                Location = new Point(Theme.S(18), Theme.S(58)),
+                Size = new Size(editorCard.Width - Theme.S(36), Theme.S(128)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
-            int testBtnW = Theme.S(168);
+            int testBtnW = Theme.S(154);
             personaTestPrompt = new RoundedInput(false)
             {
-                Location = new Point(Theme.S(18), Theme.S(204)),
-                Size = new Size(editorCard.Width - Theme.S(46) - testBtnW, Theme.S(34)),
+                Location = new Point(Theme.S(18), Theme.S(196)),
+                Size = new Size(editorCard.Width - Theme.S(44) - testBtnW, Theme.S(33)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
             personaTestPrompt.Text = "Hari ini rasanya capek banget, padahal tugas masih numpuk.";
@@ -1636,8 +2138,8 @@ namespace FridaySettings
                 Text = "✦ Tes Balasan",
                 Primary = true,
                 OuterColor = Theme.Surface,
-                Location = new Point(editorCard.Width - Theme.S(18) - testBtnW, Theme.S(203)),
-                Size = new Size(testBtnW, Theme.S(36)),
+                Location = new Point(editorCard.Width - Theme.S(18) - testBtnW, Theme.S(196)),
+                Size = new Size(testBtnW, Theme.S(33)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right
             };
             personaTestReply = new Label
@@ -1646,9 +2148,9 @@ namespace FridaySettings
                 UseMnemonic = false,
                 BackColor = Theme.Surface,
                 ForeColor = Theme.Blue,
-                Font = Theme.Semi(9f),
-                Location = new Point(Theme.S(20), Theme.S(246)),
-                Size = new Size(editorCard.Width - Theme.S(40), Theme.S(44)),
+                Font = Theme.Font(8.8f),
+                Location = new Point(Theme.S(20), Theme.S(237)),
+                Size = new Size(editorCard.Width - Theme.S(40), Theme.S(42)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
             testPersonaBtn.Click += async delegate { await TestPersonaAsync(testPersonaBtn); };
@@ -1672,9 +2174,9 @@ namespace FridaySettings
                 UseMnemonic = false,
                 BackColor = Theme.Surface,
                 ForeColor = Theme.Text,
-                Font = Theme.Semi(9.3f),
+                Font = Theme.Font(9.1f),
                 AutoSize = true,
-                Location = new Point(Theme.S(18), y + Theme.S(4))
+                Location = new Point(Theme.S(18), y + Theme.S(3))
             };
             Label h = new Label
             {
@@ -1682,9 +2184,9 @@ namespace FridaySettings
                 UseMnemonic = false,
                 BackColor = Theme.Surface,
                 ForeColor = Theme.Muted,
-                Font = Theme.Font(8.4f),
+                Font = Theme.Font(8.3f),
                 AutoSize = true,
-                Location = new Point(Theme.S(156), y + Theme.S(5))
+                Location = new Point(Theme.S(152), y + Theme.S(4))
             };
             Label valLbl = new Label
             {
@@ -1692,17 +2194,17 @@ namespace FridaySettings
                 UseMnemonic = false,
                 BackColor = Theme.Surface,
                 ForeColor = Theme.Blue,
-                Font = Theme.Bold(9f),
-                Size = new Size(Theme.S(44), Theme.S(22)),
+                Font = Theme.Semi(8.9f),
+                Size = new Size(Theme.S(42), Theme.S(20)),
                 TextAlign = ContentAlignment.MiddleRight,
-                Location = new Point(parent.Width - Theme.S(60), y + Theme.S(3)),
+                Location = new Point(parent.Width - Theme.S(58), y + Theme.S(3)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right
             };
-            int sw = Theme.S(246);
+            int sw = Theme.S(240);
             SkySlider s = new SkySlider
             {
                 Value = initial,
-                Location = new Point(parent.Width - sw - Theme.S(66), y),
+                Location = new Point(parent.Width - sw - Theme.S(64), y),
                 Width = sw,
                 Anchor = AnchorStyles.Top | AnchorStyles.Right
             };
@@ -1722,10 +2224,7 @@ namespace FridaySettings
         {
             selectedPreset = id;
             foreach (KeyValuePair<string, PresetTile> kv in presetCards)
-            {
                 kv.Value.Selected = kv.Key == id;
-                kv.Value.Invalidate();
-            }
         }
 
         string ControlText(string key, string fallback)
@@ -1792,24 +2291,24 @@ namespace FridaySettings
 
             CloudCard sampleCard = new CloudCard
             {
-                Height = Theme.S(96),
+                Height = Theme.S(90),
                 Width = Theme.S(780),
-                Margin = new Padding(0, 0, 0, Theme.S(12))
+                Margin = new Padding(0, 0, 0, Theme.S(10))
             };
             Label sl = new Label
             {
-                Text = "Kalimat Uji Suara — klik '▶ Dengar' di kartu suara mana saja untuk mencobanya",
+                Text = "Kalimat Uji Suara",
                 UseMnemonic = false,
                 BackColor = Theme.Surface,
                 ForeColor = Theme.Text,
-                Font = Theme.Bold(9.8f),
+                Font = Theme.Semi(9.6f),
                 AutoSize = true,
-                Location = new Point(Theme.S(18), Theme.S(13))
+                Location = new Point(Theme.S(18), Theme.S(12))
             };
             voiceSampleBox = new RoundedInput(false)
             {
-                Location = new Point(Theme.S(18), Theme.S(44)),
-                Size = new Size(sampleCard.Width - Theme.S(36), Theme.S(34)),
+                Location = new Point(Theme.S(18), Theme.S(41)),
+                Size = new Size(sampleCard.Width - Theme.S(36), Theme.S(33)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
             voiceSampleBox.Text = "Halo! Aku Friday, siap menemani kamu ngobrol atau ngerjain tugas hari ini.";
@@ -1817,13 +2316,13 @@ namespace FridaySettings
             sampleCard.Controls.Add(voiceSampleBox);
             p.Body.Controls.Add(sampleCard);
 
-            p.Body.Controls.Add(SectionLabel("Pilih Karakter Suara Mode Bicara (Indonesia) & Perintah (Inggris)"));
+            p.Body.Controls.Add(SectionLabel("Karakter Suara Mode Bicara (Indonesia) & Perintah (Inggris)"));
 
             TableLayoutPanel grid = new TableLayoutPanel
             {
                 ColumnCount = 3,
                 RowCount = 2,
-                Height = Theme.S(278),
+                Height = Theme.S(268),
                 Width = Theme.S(780),
                 BackColor = Theme.Back,
                 Margin = new Padding(0, 0, 0, Theme.S(10))
@@ -1849,8 +2348,8 @@ namespace FridaySettings
                 VoiceTile vt = new VoiceTile(v.Id, v.Badge, v.Title, v.Desc, v.Lang)
                 {
                     Dock = DockStyle.Fill,
-                    Margin = new Padding(col == 0 ? 0 : Theme.S(5), row == 0 ? 0 : Theme.S(5),
-                                         col == 2 ? 0 : Theme.S(5), row == 1 ? 0 : Theme.S(5))
+                    Margin = new Padding(col == 0 ? 0 : Theme.S(4), row == 0 ? 0 : Theme.S(4),
+                                         col == 2 ? 0 : Theme.S(4), row == 1 ? 0 : Theme.S(4))
                 };
                 vt.PlayBtn.Click += async delegate { await PreviewVoiceAsync(vid, vlang, vt.PlayBtn); };
                 vt.UseBtn.Click += delegate { ApplyVoiceSelection(vid, vtitle); };
@@ -1859,37 +2358,36 @@ namespace FridaySettings
             }
             p.Body.Controls.Add(grid);
 
-            // Uji Mikrofon & Whisper
             CloudCard micCard = new CloudCard
             {
-                Height = Theme.S(146),
+                Height = Theme.S(136),
                 Width = Theme.S(780),
-                Margin = new Padding(0, 0, 0, Theme.S(12))
+                Margin = new Padding(0, 0, 0, Theme.S(10))
             };
             Label ml = new Label
             {
-                Text = "Tes Tangkapan Mikrofon & Whisper (3 Detik)",
+                Text = "Uji Mikrofon & Transkripsi Whisper (3 Detik)",
                 UseMnemonic = false,
                 BackColor = Theme.Surface,
                 ForeColor = Theme.Text,
-                Font = Theme.Bold(10.2f),
+                Font = Theme.Semi(9.8f),
                 AutoSize = true,
                 Location = new Point(Theme.S(18), Theme.S(15))
             };
-            int micBtnW = Theme.S(204);
+            int micBtnW = Theme.S(190);
             PillButton micBtn = new PillButton
             {
                 Text = "● Tes Mikrofon 3 Detik",
                 Primary = true,
                 OuterColor = Theme.Surface,
                 Location = new Point(micCard.Width - Theme.S(18) - micBtnW, Theme.S(11)),
-                Size = new Size(micBtnW, Theme.S(35)),
+                Size = new Size(micBtnW, Theme.S(32)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right
             };
             micWave = new MicWavePreview
             {
-                Location = new Point(Theme.S(18), Theme.S(54)),
-                Size = new Size(micCard.Width - Theme.S(36), Theme.S(74)),
+                Location = new Point(Theme.S(18), Theme.S(52)),
+                Size = new Size(micCard.Width - Theme.S(36), Theme.S(68)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
             micBtn.Click += async delegate { await TestMicrophoneAsync(micBtn); };
@@ -1928,11 +2426,8 @@ namespace FridaySettings
             string cmdV = ControlText("voice", "en-GB-SoniaNeural");
             string activeTalk = local.Equals("off", StringComparison.OrdinalIgnoreCase) ? chatV : ("local:" + local);
             foreach (KeyValuePair<string, VoiceTile> kv in voiceCards)
-            {
                 kv.Value.Selected = kv.Key.Equals(activeTalk, StringComparison.OrdinalIgnoreCase)
                                  || kv.Key.Equals(cmdV, StringComparison.OrdinalIgnoreCase);
-                kv.Value.Invalidate();
-            }
         }
 
         // ---------- 3. MEMORY STUDIO (friday.db) ----------
@@ -1942,9 +2437,9 @@ namespace FridaySettings
 
             CloudCard addCard = new CloudCard
             {
-                Height = Theme.S(98),
+                Height = Theme.S(92),
                 Width = Theme.S(780),
-                Margin = new Padding(0, 0, 0, Theme.S(12))
+                Margin = new Padding(0, 0, 0, Theme.S(10))
             };
             Label al = new Label
             {
@@ -1952,22 +2447,21 @@ namespace FridaySettings
                 UseMnemonic = false,
                 BackColor = Theme.Surface,
                 ForeColor = Theme.Text,
-                Font = Theme.Bold(10f),
+                Font = Theme.Semi(9.6f),
                 AutoSize = true,
-                Location = new Point(Theme.S(18), Theme.S(13))
+                Location = new Point(Theme.S(18), Theme.S(12))
             };
-            int kindW = Theme.S(142), saveBtnW = Theme.S(154);
+            int kindW = Theme.S(138), saveBtnW = Theme.S(146);
             memoryKindBox = new RoundedCombo(new[] { "diminta", "semantik", "episodik", "hubungan", "prosedur" })
             {
                 Text = "diminta",
-                Location = new Point(Theme.S(18), Theme.S(44)),
+                Location = new Point(Theme.S(18), Theme.S(42)),
                 Width = kindW
             };
-
             memoryNewBox = new RoundedInput(false)
             {
-                Location = new Point(Theme.S(28) + kindW, Theme.S(44)),
-                Size = new Size(addCard.Width - kindW - saveBtnW - Theme.S(56), Theme.S(34)),
+                Location = new Point(Theme.S(26) + kindW, Theme.S(42)),
+                Size = new Size(addCard.Width - kindW - saveBtnW - Theme.S(52), Theme.S(33)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
             PillButton addBtn = new PillButton
@@ -1975,8 +2469,8 @@ namespace FridaySettings
                 Text = "+ Simpan Fakta",
                 Primary = true,
                 OuterColor = Theme.Surface,
-                Location = new Point(addCard.Width - Theme.S(18) - saveBtnW, Theme.S(43)),
-                Size = new Size(saveBtnW, Theme.S(35)),
+                Location = new Point(addCard.Width - Theme.S(18) - saveBtnW, Theme.S(42)),
+                Size = new Size(saveBtnW, Theme.S(33)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right
             };
             addBtn.Click += async delegate
@@ -1993,24 +2487,24 @@ namespace FridaySettings
             addCard.Controls.Add(addBtn);
             p.Body.Controls.Add(addCard);
 
-            Panel bar = new Panel { Height = Theme.S(38), Width = Theme.S(780), BackColor = Theme.Back, Margin = new Padding(0, 0, 0, Theme.S(6)) };
+            Panel bar = new Panel { Height = Theme.S(36), Width = Theme.S(780), BackColor = Theme.Back, Margin = new Padding(0, 0, 0, Theme.S(6)) };
             memorySummaryLabel = new Label
             {
                 Text = "Memuat ingatan...",
                 UseMnemonic = false,
                 BackColor = Theme.Back,
                 ForeColor = Theme.Muted,
-                Font = Theme.Semi(9.2f),
+                Font = Theme.Font(8.9f),
                 AutoSize = true,
-                Location = new Point(Theme.S(4), Theme.S(9))
+                Location = new Point(Theme.S(4), Theme.S(8))
             };
-            int relW = Theme.S(126);
+            int relW = Theme.S(118);
             PillButton reloadBtn = new PillButton
             {
                 Text = "↻ Segarkan",
                 OuterColor = Theme.Back,
                 Location = new Point(bar.Width - relW, Theme.S(2)),
-                Size = new Size(relW, Theme.S(33)),
+                Size = new Size(relW, Theme.S(31)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right
             };
             reloadBtn.Click += async delegate { await RefreshMemoriesAsync(); };
@@ -2021,7 +2515,7 @@ namespace FridaySettings
             memoryListPanel = new FlowLayoutPanel
             {
                 Width = Theme.S(780),
-                Height = Theme.S(380),
+                Height = Theme.S(390),
                 AutoScroll = true,
                 FlowDirection = FlowDirection.TopDown,
                 WrapContents = false,
@@ -2042,10 +2536,10 @@ namespace FridaySettings
                 Text = text,
                 UseMnemonic = false,
                 BackColor = Theme.Back,
-                ForeColor = Theme.Text,
-                Font = Theme.Bold(10.2f),
+                ForeColor = Theme.Muted,
+                Font = Theme.Semi(8.8f),
                 AutoSize = true,
-                Margin = new Padding(Theme.S(2), Theme.S(4), 0, Theme.S(6))
+                Margin = new Padding(Theme.S(2), Theme.S(2), 0, Theme.S(6))
             };
         }
 
@@ -2113,42 +2607,52 @@ namespace FridaySettings
         {
             DataGridView g = new DataGridView
             {
-                Height = Theme.S(240),
+                Height = Theme.S(230),
                 Width = Theme.S(780),
                 BackgroundColor = Color.White,
-                BorderStyle = BorderStyle.FixedSingle,
-                GridColor = Theme.Border,
+                BorderStyle = BorderStyle.None,
+                CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal,
+                GridColor = Color.FromArgb(236, 241, 248),
                 ForeColor = Theme.Text,
-                Font = Theme.Font(9.2f),
+                Font = Theme.Font(9.1f),
                 RowHeadersVisible = false,
                 AllowUserToAddRows = true,
                 AllowUserToDeleteRows = true,
                 AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
                 SelectionMode = DataGridViewSelectionMode.FullRowSelect,
                 MultiSelect = false,
-                Margin = new Padding(0, 0, 0, Theme.S(16))
+                Dock = DockStyle.Fill
             };
             g.EnableHeadersVisualStyles = false;
-            g.ColumnHeadersDefaultCellStyle.BackColor = Theme.Surface2;
-            g.ColumnHeadersDefaultCellStyle.ForeColor = Theme.Text;
-            g.ColumnHeadersDefaultCellStyle.Font = Theme.Semi(9.2f);
-            g.ColumnHeadersHeight = Theme.S(36);
+            g.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None;
+            g.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(247, 250, 255);
+            g.ColumnHeadersDefaultCellStyle.ForeColor = Theme.Muted;
+            g.ColumnHeadersDefaultCellStyle.Font = Theme.Semi(8.7f);
+            g.ColumnHeadersHeight = Theme.S(34);
             g.DefaultCellStyle.BackColor = Color.White;
-            g.DefaultCellStyle.SelectionBackColor = Color.FromArgb(216, 234, 254);
+            g.DefaultCellStyle.SelectionBackColor = Theme.SelectedBg;
             g.DefaultCellStyle.SelectionForeColor = Theme.Text;
-            g.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(247, 250, 255);
-            g.RowTemplate.Height = Theme.S(32);
+            g.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(251, 253, 255);
+            g.RowTemplate.Height = Theme.S(31);
             foreach (string col in columns) g.Columns.Add(col.ToLowerInvariant().Replace(" ", "_"), col);
             return g;
         }
 
-        void GridCard(Page p, string title, string hint, DataGridView grid)
+        void GridCard(Page p, string title, string hint, DataGridView grid, int height = 240)
         {
-            Label h = new Label { Text = title, UseMnemonic = false, BackColor = Theme.Back, ForeColor = Theme.Text, Font = Theme.Bold(10.8f), AutoSize = true, Margin = new Padding(2, 6, 0, 2) };
-            Label sub = new Label { Text = hint, UseMnemonic = false, BackColor = Theme.Back, ForeColor = Theme.Muted, Font = Theme.Font(8.8f), AutoSize = true, Margin = new Padding(2, 0, 0, 6) };
+            Label h = new Label { Text = title, UseMnemonic = false, BackColor = Theme.Back, ForeColor = Theme.Text, Font = Theme.Semi(10.2f), AutoSize = true, Margin = new Padding(2, 6, 0, 2) };
+            Label sub = new Label { Text = hint, UseMnemonic = false, BackColor = Theme.Back, ForeColor = Theme.Muted, Font = Theme.Font(8.6f), AutoSize = true, Margin = new Padding(2, 0, 0, 6) };
+            CloudCard wrap = new CloudCard
+            {
+                Height = Theme.S(height),
+                Width = Theme.S(780),
+                Padding = new Padding(Theme.S(8), Theme.S(6), Theme.S(8), Theme.S(8)),
+                Margin = new Padding(0, 0, 0, Theme.S(14))
+            };
+            wrap.Controls.Add(grid);
             p.Body.Controls.Add(h);
             p.Body.Controls.Add(sub);
-            p.Body.Controls.Add(grid);
+            p.Body.Controls.Add(wrap);
         }
 
         void BuildTables()
@@ -2166,18 +2670,17 @@ namespace FridaySettings
             GridCard(p, "Mode Kerja / Belajar", "Contoh langkah: open:spotify; folder:semester:5.", modes);
 
             schedule = Grid("Day", "Time", "Class", "Room");
-            schedule.Height = Theme.S(380);
-            GridCard(pages["Schedule"], "Jadwal Kuliah Mingguan", "Gunakan nama hari Bahasa Inggris (monday..saturday) dan jam 24-jam HH:MM.", schedule);
+            GridCard(pages["Schedule"], "Jadwal Kuliah Mingguan", "Gunakan nama hari Bahasa Inggris (monday..saturday) dan jam 24-jam HH:MM.", schedule, 390);
         }
 
-        TextBox Editor(Page p, string hint, int logicalHeight = 210)
+        TextBox Editor(Page p, string hint, int logicalHeight = 205)
         {
-            Label h = new Label { Text = hint, UseMnemonic = false, BackColor = Theme.Back, ForeColor = Theme.Muted, Font = Theme.Semi(9f), AutoSize = true, Margin = new Padding(2, 4, 0, 6) };
+            Label h = new Label { Text = hint, UseMnemonic = false, BackColor = Theme.Back, ForeColor = Theme.Muted, Font = Theme.Font(8.8f), AutoSize = true, Margin = new Padding(2, 4, 0, 6) };
             RoundedInput box = new RoundedInput(true)
             {
                 Height = Theme.S(logicalHeight),
                 Width = Theme.S(780),
-                Margin = new Padding(0, 0, 0, Theme.S(16))
+                Margin = new Padding(0, 0, 0, Theme.S(14))
             };
             p.Body.Controls.Add(h);
             p.Body.Controls.Add(box);
@@ -2187,7 +2690,7 @@ namespace FridaySettings
         void BuildData()
         {
             Page p = pages["Data"];
-            deadlines = Editor(p, "Daftar Deadline (tugas.txt) — satu baris per tugas: 2026-12-31 | Laporan Akhir");
+            deadlines = Editor(p, "Daftar Deadline (tugas.txt) — satu baris per tugas: 2027-01-15 | Laporan Akhir");
             notes = Editor(p, "Catatan Cepat (catatan.txt) — dibacakan saat kamu bilang 'read my notes'.");
             rawJson = Editor(pages["Advanced"], "Perubahan langsung di sini menggantikan nilai form saat klik Simpan. Key kustom tetap aman.", 440);
         }
@@ -2200,13 +2703,13 @@ namespace FridaySettings
                 Text = "✓ Jalankan Pemeriksaan Lokal",
                 Primary = true,
                 OuterColor = Theme.Back,
-                Width = Theme.S(240),
-                Height = Theme.S(38),
-                Margin = new Padding(0, 4, 0, Theme.S(10))
+                Width = Theme.S(224),
+                Height = Theme.S(36),
+                Margin = new Padding(0, 2, 0, Theme.S(10))
             };
             run.Click += async delegate { await RunDoctor(); };
             p.Body.Controls.Add(run);
-            diagnostics = Editor(p, "Hasil diagnosa instalasi, mikrofon, RAM, dan model:", 390);
+            diagnostics = Editor(p, "Hasil diagnosa instalasi, mikrofon, RAM, dan model:", 395);
             diagnostics.ReadOnly = true;
         }
 
@@ -2222,7 +2725,7 @@ namespace FridaySettings
                 HighlightActiveVoices();
                 mascotBanner.AssistantTitle = ControlText("assistant_name", "Friday");
                 rawJson.Text = File.Exists(store.Path) ? File.ReadAllText(store.Path, Encoding.UTF8) : "{}";
-                status.Text = "Konfigurasi dimuat  •  " + store.Path;
+                status.Text = "Dimuat  •  " + store.Path;
             }
             catch (Exception e)
             {
@@ -2236,7 +2739,7 @@ namespace FridaySettings
             foreach (KeyValuePair<string, Control> pair in fields)
             {
                 ToggleSwitch t = pair.Value as ToggleSwitch;
-                if (t != null) t.Checked = store.Bool(pair.Key, t.Checked);
+                if (t != null) t.SetInstant(store.Bool(pair.Key, t.Checked));
                 else
                 {
                     string fallback = Convert.ToString(pair.Value.Tag);
@@ -2299,18 +2802,20 @@ namespace FridaySettings
 
         void LoadFiles()
         {
-            deadlines.Text = Read("tugas.txt");
-            notes.Text = Read("catatan.txt");
+            deadlines.Text = ToCrLf(Read("tugas.txt"));
+            notes.Text = ToCrLf(Read("catatan.txt"));
             if (File.Exists(PersonaPath))
             {
-                personaEditor.Text = File.ReadAllText(PersonaPath, Encoding.UTF8).Trim();
+                personaEditor.Text = ToCrLf(File.ReadAllText(PersonaPath, Encoding.UTF8).Trim());
                 foreach (RuleChip chip in ruleChips)
-                {
                     chip.Active = personaEditor.Text.IndexOf(chip.RuleText, StringComparison.OrdinalIgnoreCase) >= 0;
-                    chip.Invalidate();
-                }
             }
             else RebuildPersonaDraft();
+        }
+
+        static string ToCrLf(string s)
+        {
+            return string.IsNullOrEmpty(s) ? "" : s.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
         }
 
         string Read(string file)
@@ -2346,7 +2851,7 @@ namespace FridaySettings
                 rawJson.Text = File.ReadAllText(store.Path, Encoding.UTF8);
                 HighlightActiveVoices();
                 mascotBanner.Mood = MascotMood.Happy;
-                mascotBanner.SubtitleText = "Tersimpan! Cadangan: config.json.bak";
+                mascotBanner.SubtitleText = "Tersimpan dengan aman!";
                 mascotBanner.Invalidate();
                 status.Text = "Tersimpan  •  Cadangan: config.json.bak";
                 return true;
@@ -2663,8 +3168,9 @@ namespace FridaySettings
                     CloudCard row = new CloudCard
                     {
                         Width = cardW,
-                        Height = Theme.S(66),
-                        Margin = new Padding(0, 0, 0, Theme.S(8))
+                        Height = Theme.S(62),
+                        Interactive = true,
+                        Margin = new Padding(0, 0, 0, Theme.S(7))
                     };
                     Label tag = new Label
                     {
@@ -2672,7 +3178,7 @@ namespace FridaySettings
                         UseMnemonic = false,
                         BackColor = Theme.Surface,
                         ForeColor = Theme.Blue,
-                        Font = Theme.Bold(7.8f),
+                        Font = Theme.Semi(7.6f),
                         AutoSize = true,
                         Location = new Point(Theme.S(16), Theme.S(10))
                     };
@@ -2682,20 +3188,20 @@ namespace FridaySettings
                         UseMnemonic = false,
                         BackColor = Theme.Surface,
                         ForeColor = Theme.Text,
-                        Font = Theme.Semi(9.5f),
-                        Location = new Point(Theme.S(16), Theme.S(30)),
-                        Size = new Size(cardW - Theme.S(130), Theme.S(26)),
+                        Font = Theme.Font(9.3f),
+                        Location = new Point(Theme.S(16), Theme.S(29)),
+                        Size = new Size(cardW - Theme.S(126), Theme.S(24)),
                         Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                         AutoEllipsis = true
                     };
-                    int delW = Theme.S(86);
+                    int delW = Theme.S(80);
                     PillButton del = new PillButton
                     {
                         Text = "Hapus",
                         OuterColor = Theme.Surface,
                         ForeColor = Theme.Bad,
-                        Location = new Point(cardW - delW - Theme.S(16), Theme.S(16)),
-                        Size = new Size(delW, Theme.S(32)),
+                        Location = new Point(cardW - delW - Theme.S(16), Theme.S(15)),
+                        Size = new Size(delW, Theme.S(30)),
                         Anchor = AnchorStyles.Top | AnchorStyles.Right
                     };
                     string capturedId = id;
@@ -2756,14 +3262,14 @@ namespace FridaySettings
             });
             diagnostics.Text = output;
             mascotBanner.Mood = output.Contains("[FAIL]") ? MascotMood.Worried : MascotMood.Happy;
-            mascotBanner.SubtitleText = output.Contains("[FAIL]") ? "Ada komponen yang perlu dicek" : "Semua siap jalan!";
+            mascotBanner.SubtitleText = output.Contains("[FAIL]") ? "Ada komponen perlu dicek" : "Semua komponen sehat";
             status.Text = "Pemeriksaan selesai";
         }
 
         void RestartFriday()
         {
             if (MessageBox.Show("Friday akan dimatikan sebentar lalu dinyalakan ulang dengan pengaturan baru. Lanjutkan?",
-                                "Restart Friday", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                                "Terapkan Pengaturan", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
             try
             {
