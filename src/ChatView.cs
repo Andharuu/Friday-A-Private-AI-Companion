@@ -205,16 +205,16 @@ public partial class ClipboardOverlay
                 float x = Glass.PAD, y = Glass.PAD;
                 const float HEADER_H = 68f, STAGE_H = 82f;
 
-                // Kartu utama Sky-Cloud dengan langit biru cerah & siluet awan di header
-                SkyTheme.DrawSkyCard(g, x, y, width, height, 26f, s, backdrop, HEADER_H + 10f);
+                // Kartu utama Frosted Glass modern & sedikit transparan
+                SkyTheme.DrawSkyCard(g, x, y, width, height, 22f, s, backdrop, HEADER_H);
                 g.ScaleTransform(s, s);
 
                 // ---------- HEADER ----------
                 MascotMood mood = CurrentMood();
                 float voiceLvl = micOpen ? Math.Min(1f, smoothRms * 4.2f) : (aiSpeaking ? 0.55f : 0f);
-                using (SolidBrush avatarPlate = new SolidBrush(Color.FromArgb(200, 255, 255, 255)))
+                using (SolidBrush avatarPlate = new SolidBrush(Color.FromArgb(165, 255, 255, 255)))
                     g.FillEllipse(avatarPlate, x + 16, y + 13, 42, 42);
-                using (Pen avatarRim = new Pen(SkyTheme.CloudBorder, 1.4f))
+                using (Pen avatarRim = new Pen(SkyTheme.Alpha(140, SkyTheme.CloudBorder), 1.0f))
                     g.DrawEllipse(avatarRim, x + 16, y + 13, 42, 42);
                 MascotAvatar.Draw(g, x + 37f, y + 35.5f, 14.5f, mood, t, 0f, 0f, voiceLvl);
 
@@ -249,8 +249,8 @@ public partial class ClipboardOverlay
                 using (SolidBrush xb = new SolidBrush(hoverControl == 1 ? Color.White : SkyTheme.Ink))
                     g.DrawString("\u2715", xf, xb, closeRect.X + 7.5f, closeRect.Y + 5f);
 
-                using (Pen headerDiv = new Pen(SkyTheme.Alpha(140, SkyTheme.CloudBorder), 1.1f))
-                    g.DrawLine(headerDiv, x + 16, y + HEADER_H, x + width - 16, y + HEADER_H);
+                using (Pen headerDiv = new Pen(SkyTheme.Alpha(95, SkyTheme.CloudBorder), 0.9f))
+                    g.DrawLine(headerDiv, x + 18, y + HEADER_H, x + width - 18, y + HEADER_H);
 
                 // ---------- AREA PESAN + GELEMBUNG LIVE CAPTURE ----------
                 float viewTop = y + HEADER_H + 6f;
@@ -390,27 +390,26 @@ public partial class ClipboardOverlay
 
         static void DrawChatBubble(Graphics g, float bx, float by, float bw, float bh, bool mine)
         {
-            using (GraphicsPath lip = SkyTheme.Round(bx, by + 2f, bw, bh, 17f))
-            using (GraphicsPath bubble = SkyTheme.Round(bx, by, bw, bh, 17f))
+            using (GraphicsPath shadow = SkyTheme.Round(bx, by + 1.5f, bw, bh, 16f))
+            using (GraphicsPath bubble = SkyTheme.Round(bx, by, bw, bh, 16f))
             {
+                using (SolidBrush sb = new SolidBrush(Color.FromArgb(14, 20, 38, 68)))
+                    g.FillPath(sb, shadow);
+
                 if (mine)
                 {
-                    using (SolidBrush lb = new SolidBrush(Color.FromArgb(190, 42, 98, 158)))
-                        g.FillPath(lb, lip);
                     using (LinearGradientBrush fill = new LinearGradientBrush(
                                new RectangleF(bx - 1, by - 1, bw + 2, bh + 2),
-                               SkyTheme.SkyTop, SkyTheme.BubbleMine, 65f))
+                               SkyTheme.Alpha(232, SkyTheme.SkyTop), SkyTheme.Alpha(238, SkyTheme.BubbleMine), 65f))
                         g.FillPath(fill, bubble);
-                    using (Pen rim = new Pen(Color.FromArgb(95, 255, 255, 255), 1.1f))
+                    using (Pen rim = new Pen(Color.FromArgb(85, 255, 255, 255), 0.95f))
                         g.DrawPath(rim, bubble);
                 }
                 else
                 {
-                    using (SolidBrush lb = new SolidBrush(SkyTheme.Alpha(175, SkyTheme.CloudLip)))
-                        g.FillPath(lb, lip);
-                    using (SolidBrush fill = new SolidBrush(SkyTheme.CloudCard))
+                    using (SolidBrush fill = new SolidBrush(Color.FromArgb(186, 255, 255, 255)))
                         g.FillPath(fill, bubble);
-                    using (Pen rim = new Pen(SkyTheme.CloudBorder, 1.3f))
+                    using (Pen rim = new Pen(SkyTheme.Alpha(135, SkyTheme.CloudBorder), 0.95f))
                         g.DrawPath(rim, bubble);
                 }
             }
@@ -418,16 +417,14 @@ public partial class ClipboardOverlay
 
         void DrawVoiceStage(Graphics g, float sx, float sy, float sw, float sh, double t, Font smallBold)
         {
-            // Kapsul panggung suara di bagian bawah kartu
+            // Kapsul kaca semi-transparan panggung suara di bagian bawah kartu
             float px = sx + 12f, py = sy + 6f, pw = sw - 24f, ph = sh - 16f;
-            using (GraphicsPath stageLip = SkyTheme.Round(px, py + 2f, pw, ph, 20f))
-            using (GraphicsPath stage = SkyTheme.Round(px, py, pw, ph, 20f))
+            using (GraphicsPath stage = SkyTheme.Round(px, py, pw, ph, 18f))
             {
-                using (SolidBrush lb = new SolidBrush(SkyTheme.Alpha(165, SkyTheme.CloudLip)))
-                    g.FillPath(lb, stageLip);
-                using (SolidBrush bg = new SolidBrush(SkyTheme.CloudCard))
+                using (SolidBrush bg = new SolidBrush(Color.FromArgb(174, 255, 255, 255)))
                     g.FillPath(bg, stage);
-                using (Pen border = new Pen(micOpen ? SkyTheme.SkyTop : SkyTheme.CloudBorder, micOpen ? 1.7f : 1.3f))
+                using (Pen border = new Pen(micOpen ? SkyTheme.Alpha(190, SkyTheme.SkyTop) : SkyTheme.Alpha(135, SkyTheme.CloudBorder),
+                                            micOpen ? 1.3f : 0.95f))
                     g.DrawPath(border, stage);
             }
 

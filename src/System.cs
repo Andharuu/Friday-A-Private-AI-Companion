@@ -132,6 +132,7 @@ public partial class ClipboardOverlay
             int x = Math.Max(area.Left, Math.Min(area.Right - cw, orbRect.Right - cw + (int)(Glass.PAD * s)));
             int y = Math.Max(area.Top, orbRect.Top - ch + (int)(10 * s));
             Bounds = new Rectangle(x, y, cw, ch);
+            Grab(Bounds);
             Show();
             Activate();
             RenderMenu();
@@ -147,22 +148,22 @@ public partial class ClipboardOverlay
                 {
                     g.SmoothingMode = SmoothingMode.AntiAlias;
                     g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                    SkyTheme.DrawSkyCard(g, Glass.PAD, Glass.PAD, W, h, 20f, s, null, 42f);
+                    SkyTheme.DrawSkyCard(g, Glass.PAD, Glass.PAD, W, h, 18f, s, Backdrop, 32f);
                     g.ScaleTransform(s, s);
-                    using (Font f = SkyTheme.Text(13.5f, true))
+                    using (Font f = SkyTheme.Text(13.2f, true))
                     using (SolidBrush ink = new SolidBrush(SkyTheme.Ink))
                     {
                         for (int i = 0; i < items.Count; i++)
                         {
                             float rx = Glass.PAD + 8, ry = Glass.PAD + PAD_IN + i * ROW_H;
                             if (i == hot)
-                                using (GraphicsPath hi = SkyTheme.Round(rx, ry, W - 16, ROW_H - 2, 12f))
-                                using (SolidBrush hb = new SolidBrush(Color.FromArgb(215, 255, 255, 255)))
-                                using (Pen hp = new Pen(SkyTheme.CloudBorder, 1.2f))
+                                using (GraphicsPath hi = SkyTheme.Round(rx, ry, W - 16, ROW_H - 2, 11f))
+                                using (SolidBrush hb = new SolidBrush(Color.FromArgb(165, 255, 255, 255)))
+                                using (Pen hp = new Pen(SkyTheme.Alpha(125, SkyTheme.CloudBorder), 0.9f))
                                 { g.FillPath(hb, hi); g.DrawPath(hp, hi); }
 
                             using (SolidBrush dot = new SolidBrush(items[i].Dot))
-                                g.FillEllipse(dot, rx + 11, ry + 12, 9, 9);
+                                g.FillEllipse(dot, rx + 11, ry + 13, 7, 7);
                             g.DrawString(items[i].Label, f, ink, rx + 28, ry + 8, StringFormat.GenericTypographic);
                         }
                     }

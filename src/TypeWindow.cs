@@ -77,13 +77,13 @@ public partial class ClipboardOverlay
                 g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
 
                 float x = Glass.PAD, y = Glass.PAD;
-                SkyTheme.DrawSkyCard(g, x, y, W, H, 26f, s, backdrop, 64f);
+                SkyTheme.DrawSkyCard(g, x, y, W, H, 22f, s, backdrop, 52f);
                 g.ScaleTransform(s, s);
 
-                // Kapsul putih kolom input di dalam kartu langit
+                // Kapsul kaca semi-transparan kolom input
                 using (System.Drawing.Drawing2D.GraphicsPath inputPill = SkyTheme.Round(x + 12, y + 10, W - 24, 48, 24))
-                using (SolidBrush inputBg = new SolidBrush(SkyTheme.CloudCard))
-                using (Pen inputRim = new Pen(SkyTheme.CloudBorder, 1.4f))
+                using (SolidBrush inputBg = new SolidBrush(Color.FromArgb(182, 255, 255, 255)))
+                using (Pen inputRim = new Pen(SkyTheme.Alpha(140, SkyTheme.CloudBorder), 1.0f))
                 {
                     g.FillPath(inputBg, inputPill);
                     g.DrawPath(inputRim, inputPill);

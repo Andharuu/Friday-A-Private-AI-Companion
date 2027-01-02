@@ -167,13 +167,13 @@ public static class MascotAvatar
                 g.FillEllipse(gloss, -r * 0.02f, -r * 0.90f, r * 0.50f, r * 0.26f);
             }
 
-            // Outline kartunis lembut di sekeliling siluet luar
+            // Rim halus tipis elegan (minimalis, tidak bergaris kartun tebal)
             DrawOuterRim(g, r, outlineColor);
         }
 
-        // Pipi merona (lebih jelas saat mendengar, senang, atau bicara)
-        int cheekAlpha = (mood == MascotMood.Listening || mood == MascotMood.Happy) ? 165
-                       : mood == MascotMood.Speaking ? 135 : 85;
+        // Pipi merona lembut
+        int cheekAlpha = (mood == MascotMood.Listening || mood == MascotMood.Happy) ? 105
+                       : mood == MascotMood.Speaking ? 85 : 48;
         using (SolidBrush cheek = new SolidBrush(SkyTheme.Alpha(cheekAlpha, SkyTheme.BlushAccent)))
         {
             g.FillEllipse(cheek, -r * 0.68f, r * 0.06f, r * 0.28f, r * 0.17f);
@@ -251,7 +251,7 @@ public static class MascotAvatar
 
     static void DrawOuterRim(Graphics g, float r, Color rimColor)
     {
-        using (Pen pen = new Pen(SkyTheme.Alpha(165, rimColor), Math.Max(1.4f, r * 0.075f)))
+        using (Pen pen = new Pen(SkyTheme.Alpha(82, rimColor), Math.Max(1.0f, r * 0.048f)))
         {
             pen.StartCap = pen.EndCap = LineCap.Round;
             g.DrawArc(pen, -r * 0.58f, -r * 0.90f, r * 0.78f, r * 0.74f, 175, 130);

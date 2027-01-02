@@ -324,9 +324,14 @@ def volume_note(volume=None):
     settings = config()
     if muted or level == 0:
         return "Suaranya lagi dibisukan lho."
-    if level > settings.get("volume_loud", 70):
+    try:
+        loud = int(settings.get("volume_loud", 70))
+        soft = int(settings.get("volume_soft", 15))
+    except (TypeError, ValueError):
+        loud, soft = 70, 15
+    if level > loud:
         return "Volumenya %d persen, kayaknya kekencangan." % level
-    if level < settings.get("volume_soft", 15):
+    if level < soft:
         return "Volumenya cuma %d persen, mungkin terlalu pelan." % level
     return ""
 

@@ -2369,6 +2369,11 @@ namespace FridaySettings
                 ToggleSwitch t = pair.Value as ToggleSwitch;
                 if (t != null)
                     store.Data[pair.Key] = Convert.ToString(t.Tag) == "flag" ? (object)(t.Checked ? "true" : "false") : t.Checked;
+                else if (pair.Key == "volume_soft" || pair.Key == "volume_loud")
+                {
+                    int iv;
+                    store.Data[pair.Key] = int.TryParse(pair.Value.Text.Trim(), out iv) ? (object)iv : pair.Value.Text.Trim();
+                }
                 else
                     store.Data[pair.Key] = pair.Value.Text.Trim();
             }
