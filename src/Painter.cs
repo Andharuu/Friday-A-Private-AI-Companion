@@ -356,10 +356,10 @@ public static class DialogPainter
                     int rowAlpha = (int)(255 * e);
                     float rowX = x + 16 + (float)(1 - e) * 14, rowY = y + 98 + i * ROW;
 
-                    // Tile kaca semi-transparan per baris informasi (clean frosted row)
+                    // Kartu mini putih solid per baris informasi
                     using (GraphicsPath tile = SkyTheme.Round(rowX, rowY, W - 32, ROW - 6, 12f))
-                    using (SolidBrush tileBg = new SolidBrush(Color.FromArgb(rowAlpha * 148 / 255, 255, 255, 255)))
-                    using (Pen tileRim = new Pen(SkyTheme.Alpha(rowAlpha * 120 / 255, SkyTheme.CloudBorder), 0.9f))
+                    using (SolidBrush tileBg = new SolidBrush(Color.FromArgb(rowAlpha, 255, 255, 255)))
+                    using (Pen tileRim = new Pen(SkyTheme.Alpha(rowAlpha * 180 / 255, SkyTheme.CloudBorder), 1.0f))
                     {
                         g.FillPath(tileBg, tile);
                         g.DrawPath(tileRim, tile);
@@ -572,11 +572,11 @@ public static class DialogPainter
                 }
             }
 
-            // Medali kaca es (frosted translucent disc) tanpa bibir 3D tebal
+            // Medali solid bersih tempat maskot duduk
             RectangleF plate = new RectangleF(c - plateR, c - plateR, plateR * 2, plateR * 2);
             using (LinearGradientBrush sky = new LinearGradientBrush(plate,
-                       SkyTheme.Alpha(212, Color.White),
-                       SkyTheme.Alpha(192, SkyTheme.Mix(SkyTheme.CloudBottom, ringColor, state == 0 ? 0.14 : 0.24)), 75f))
+                       Color.White,
+                       SkyTheme.Mix(SkyTheme.CloudBottom, ringColor, state == 0 ? 0.14 : 0.24), 75f))
                 g.FillEllipse(sky, plate);
 
             using (Pen rimWhite = new Pen(Color.FromArgb(190, 255, 255, 255), 1.2f))

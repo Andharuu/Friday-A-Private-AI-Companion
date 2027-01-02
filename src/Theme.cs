@@ -102,8 +102,7 @@ public static class SkyTheme
             g.FillRectangle(b, mist);
     }
 
-    // Permukaan kartu Frosted Glass minimalis & sedikit transparan:
-    // memperlihatkan blur wallpaper lembut di belakang, sapuan aura langit tipis di atas, dan hairline specular 1px.
+    // Permukaan kartu Solid Clean Minimal (100% tidak transparan, tajam, dan bersih)
     public static void DrawSkyCard(Graphics g, float x, float y, float w, float h, float r, float s,
                                    Bitmap backdrop, float skyHeaderHeight = 72f)
     {
@@ -114,26 +113,18 @@ public static class SkyTheme
             GraphicsState clip = g.Save();
             g.SetClip(card, CombineMode.Intersect);
 
-            if (backdrop != null)
-                using (TextureBrush glass = new TextureBrush(backdrop, WrapMode.Clamp))
-                    g.FillPath(glass, card);
-
-            // Translucent frosted veil (~76% saat ada backdrop layar, ~92% tanpa backdrop)
-            int baseAlpha = backdrop != null ? 194 : 236;
             RectangleF fullRect = new RectangleF(x * s - 1, y * s - 1, w * s + 2, h * s + 2);
-            using (LinearGradientBrush veil = new LinearGradientBrush(fullRect,
-                       Alpha(baseAlpha + 10, CloudCard),
-                       Alpha(baseAlpha, CloudBottom),
-                       LinearGradientMode.Vertical))
-                g.FillPath(veil, card);
+            using (LinearGradientBrush fill = new LinearGradientBrush(fullRect,
+                       CloudCard, CloudBottom, LinearGradientMode.Vertical))
+                g.FillPath(fill, card);
 
-            // Sapuan aura langit sangat halus di bagian header (modern ambient tint, tanpa siluet awan ramai)
+            // Sapuan aura langit lembut di header (di atas latar solid)
             if (skyHeaderHeight > 0)
             {
                 float bandH = Math.Min(h, skyHeaderHeight + 24f);
                 RectangleF skyRect = new RectangleF(x * s - 1, y * s - 1, w * s + 2, bandH * s + 2);
                 using (LinearGradientBrush sky = new LinearGradientBrush(skyRect,
-                           Alpha(backdrop != null ? 64 : 78, SkyTop),
+                           Alpha(58, SkyTop),
                            Alpha(0, SkySoft),
                            LinearGradientMode.Vertical))
                     g.FillRectangle(sky, skyRect);
@@ -141,17 +132,12 @@ public static class SkyTheme
 
             g.Restore(clip);
 
-            // Hairline specular putih di dalam + border luar 1px tipis elegan
-            using (GraphicsPath inner = Round((x + 0.8f) * s, (y + 0.8f) * s, (w - 1.6f) * s, (h - 1.6f) * s, (r - 0.8f) * s))
-            using (Pen gloss = new Pen(Color.FromArgb(165, 255, 255, 255), 1.0f * s))
-                g.DrawPath(gloss, inner);
-
-            using (Pen border = new Pen(Alpha(backdrop != null ? 140 : 185, CloudBorder), 1.05f * s))
+            using (Pen border = new Pen(CloudBorder, 1.15f * s))
                 g.DrawPath(border, card);
         }
     }
 
-    // Kapsul Frosted Pill modern & sedikit transparan (untuk Toast & kontrol melayang)
+    // Kapsul Pill Solid Clean Minimal (100% tidak transparan)
     public static void DrawPill(Graphics g, float x, float y, float w, float h, float s,
                                 Bitmap backdrop, Color accentTint, float press = 0f)
     {
@@ -161,24 +147,14 @@ public static class SkyTheme
         {
             DrawShadow(g, pill, x, y + dy, w, h, r, s, 9, 3.5f - dy);
 
-            if (backdrop != null)
-                using (TextureBrush glass = new TextureBrush(backdrop, WrapMode.Clamp))
-                    g.FillPath(glass, pill);
-
-            int topA = backdrop != null ? 202 : 242;
-            int botA = backdrop != null ? 188 : 234;
             RectangleF rect = new RectangleF(x * s - 1, (y + dy) * s - 1, w * s + 2, h * s + 2);
             using (LinearGradientBrush fill = new LinearGradientBrush(rect,
-                       Alpha(topA, CloudCard),
-                       Alpha(botA, Mix(CloudBottom, accentTint, 0.05)),
+                       CloudCard,
+                       Mix(CloudBottom, accentTint, 0.05),
                        LinearGradientMode.Vertical))
                 g.FillPath(fill, pill);
 
-            using (GraphicsPath inner = Round((x + 0.8f) * s, (y + dy + 0.8f) * s, (w - 1.6f) * s, (h - 1.6f) * s, (r - 0.8f) * s))
-            using (Pen hi = new Pen(Color.FromArgb(175, 255, 255, 255), 1.0f * s))
-                g.DrawPath(hi, inner);
-
-            using (Pen border = new Pen(Alpha(155, Mix(CloudBorder, accentTint, 0.22)), 1.05f * s))
+            using (Pen border = new Pen(Mix(CloudBorder, accentTint, 0.25), 1.15f * s))
                 g.DrawPath(border, pill);
         }
     }

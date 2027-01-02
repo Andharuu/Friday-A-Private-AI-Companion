@@ -31,20 +31,22 @@ namespace FridaySettings
         }
     }
 
-    // ---------- ENGINE ANIMASI 60 FPS TUNGGAL (ZERO IDLE CPU) ----------
+    // ---------- ENGINE ANIMASI MULTIMEDIA ~75 FPS (12ms, RESOLUSI 1ms BEBAS STUTTER) ----------
     static class FluidClock
     {
-        static readonly Timer timer = new Timer { Interval = 16 };
+        [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint period);
+        static readonly Timer timer = new Timer { Interval = 12 };
         static readonly List<Func<float, bool>> tasks = new List<Func<float, bool>>();
         static readonly Stopwatch sw = new Stopwatch();
         static double lastMs;
 
         static FluidClock()
         {
+            try { timeBeginPeriod(1); } catch { }   // aktifkan timer 1ms agar animasi 100% mulus tidak patah di 15.6ms
             timer.Tick += (s, e) =>
             {
                 double now = sw.Elapsed.TotalMilliseconds;
-                float dt = (float)Math.Min(0.05, Math.Max(0.001, (now - lastMs) / 1000.0));
+                float dt = (float)Math.Min(0.035, Math.Max(0.001, (now - lastMs) / 1000.0));
                 lastMs = now;
                 for (int i = tasks.Count - 1; i >= 0; i--)
                 {
@@ -55,6 +57,8 @@ namespace FridaySettings
                 if (tasks.Count == 0) timer.Stop();
             };
         }
+
+        public static bool IsBusy { get { return tasks.Count > 0; } }
 
         public static void Run(Func<float, bool> step)
         {
@@ -124,7 +128,7 @@ namespace FridaySettings
     class CloudCard : Panel
     {
         public int Radius = 14;
-        public bool Selected;
+        public bool Selected = false;
         public bool Interactive;
         public Color AccentColor = Theme.Blue;
         public Color OuterColor = Theme.Back;
@@ -211,12 +215,153 @@ namespace FridaySettings
         }
     }
 
-    // ---------- SIDEBAR NAVIGASI FLUID DENGAN SLIDING INDICATOR PILL ----------
+    // ---------- RENDERER IKON VEKTOR LUCIDE 24x24 (TAJAM DI SEMUA DPI) ----------
+    static class LucideIcons
+    {
+        public static void Draw(Graphics g, string kind, float x, float y, float size, Color color)
+        {
+            GraphicsState st = g.Save();
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TranslateTransform(x, y);
+            float sc = size / 24f;
+            g.ScaleTransform(sc, sc);
+
+            using (Pen p = new Pen(color, 2.05f))
+            using (SolidBrush b = new SolidBrush(color))
+            {
+                p.StartCap = p.EndCap = LineCap.Round;
+                p.LineJoin = LineJoin.Round;
+
+                switch (kind)
+                {
+                    case "sparkles":        // Personality & Gaya
+                        using (GraphicsPath star = new GraphicsPath())
+                        {
+                            PointF[] pts = {
+                                new PointF(12f, 2.5f), new PointF(14.3f, 8.7f),
+                                new PointF(20.5f, 11f), new PointF(14.3f, 13.3f),
+                                new PointF(12f, 19.5f), new PointF(9.7f, 13.3f),
+                                new PointF(3.5f, 11f), new PointF(9.7f, 8.7f)
+                            };
+                            star.AddClosedCurve(pts, 0.16f);
+                            g.DrawPath(p, star);
+                        }
+                        g.DrawLine(p, 19.5f, 3f, 19.5f, 6.6f);
+                        g.DrawLine(p, 17.7f, 4.8f, 21.3f, 4.8f);
+                        break;
+
+                    case "mic":             // Suara & Mikrofon
+                        using (GraphicsPath cap = SkyTheme.Round(9f, 2.5f, 6f, 11.5f, 3f))
+                            g.DrawPath(p, cap);
+                        g.DrawArc(p, 5.5f, 6f, 13f, 12f, 0f, 180f);
+                        g.DrawLine(p, 12f, 18.2f, 12f, 21.5f);
+                        g.DrawLine(p, 9f, 21.5f, 15f, 21.5f);
+                        break;
+
+                    case "brain":           // Memori & Fakta (Lucide database / memory cylinder)
+                        g.DrawEllipse(p, 4f, 3f, 16f, 5.5f);
+                        g.DrawArc(p, 4f, 9.2f, 16f, 5.5f, 0f, 180f);
+                        g.DrawArc(p, 4f, 15.2f, 16f, 5.5f, 0f, 180f);
+                        g.DrawLine(p, 4f, 5.8f, 4f, 18f);
+                        g.DrawLine(p, 20f, 5.8f, 20f, 18f);
+                        break;
+
+                    case "user":            // Identitas & Lokasi
+                        g.DrawEllipse(p, 8f, 3.5f, 8f, 8f);
+                        g.DrawArc(p, 4.5f, 14.5f, 15f, 10f, 180f, 180f);
+                        break;
+
+                    case "waves":           // Kata Panggil (Lucide audio-lines)
+                        g.DrawLine(p, 3f, 10f, 3f, 14f);
+                        g.DrawLine(p, 7.5f, 6.5f, 7.5f, 17.5f);
+                        g.DrawLine(p, 12f, 3.5f, 12f, 20.5f);
+                        g.DrawLine(p, 16.5f, 7.5f, 16.5f, 16.5f);
+                        g.DrawLine(p, 21f, 10f, 21f, 14f);
+                        break;
+
+                    case "message":         // Model & Obrolan (Lucide message-circle)
+                        using (GraphicsPath msg = SkyTheme.Round(3.2f, 3.8f, 17.6f, 13.4f, 5.5f))
+                            g.DrawPath(p, msg);
+                        g.DrawLines(p, new[] { new PointF(7.5f, 17.2f), new PointF(5.2f, 20.8f), new PointF(10.5f, 17.2f) });
+                        g.FillEllipse(b, 8.2f, 9.5f, 1.8f, 1.8f);
+                        g.FillEllipse(b, 11.4f, 9.5f, 1.8f, 1.8f);
+                        g.FillEllipse(b, 14.6f, 9.5f, 1.8f, 1.8f);
+                        break;
+
+                    case "palette":         // Tampilan & Maskot (Lucide palette)
+                        g.DrawArc(p, 3f, 3f, 18f, 18f, 125f, 295f);
+                        g.DrawBezier(p, new PointF(19.6f, 15.8f), new PointF(17.5f, 16.5f), new PointF(14.5f, 15.2f), new PointF(14.2f, 17.5f));
+                        g.DrawBezier(p, new PointF(14.2f, 17.5f), new PointF(14.0f, 19.8f), new PointF(13.2f, 21f), new PointF(10.5f, 20.6f));
+                        g.FillEllipse(b, 7.2f, 9.5f, 2.2f, 2.2f);
+                        g.FillEllipse(b, 10.5f, 6.5f, 2.2f, 2.2f);
+                        g.FillEllipse(b, 14.8f, 8.5f, 2.2f, 2.2f);
+                        break;
+
+                    case "sliders":         // Perilaku & Fokus (Lucide sliders-horizontal)
+                        g.DrawLine(p, 3f, 6f, 10f, 6f);   g.DrawLine(p, 14f, 6f, 21f, 6f);   g.DrawEllipse(p, 10f, 4f, 4f, 4f);
+                        g.DrawLine(p, 3f, 12f, 6f, 12f);  g.DrawLine(p, 10f, 12f, 21f, 12f); g.DrawEllipse(p, 6f, 10f, 4f, 4f);
+                        g.DrawLine(p, 3f, 18f, 13f, 18f); g.DrawLine(p, 17f, 18f, 21f, 18f); g.DrawEllipse(p, 13f, 16f, 4f, 4f);
+                        break;
+
+                    case "folder":          // Aplikasi & Pintasan (Lucide folder)
+                        using (GraphicsPath fp = new GraphicsPath())
+                        {
+                            fp.AddLines(new[] {
+                                new PointF(3f, 6.5f), new PointF(3f, 19f), new PointF(21f, 19f),
+                                new PointF(21f, 8.5f), new PointF(12f, 8.5f), new PointF(9.8f, 5.5f), new PointF(4f, 5.5f)
+                            });
+                            fp.CloseFigure();
+                            g.DrawPath(p, fp);
+                        }
+                        break;
+
+                    case "calendar":        // Jadwal Kuliah (Lucide calendar)
+                        using (GraphicsPath cal = SkyTheme.Round(3.5f, 5f, 17f, 16f, 2.5f))
+                            g.DrawPath(p, cal);
+                        g.DrawLine(p, 8f, 2.8f, 8f, 6.5f);
+                        g.DrawLine(p, 16f, 2.8f, 16f, 6.5f);
+                        g.DrawLine(p, 3.5f, 10f, 20.5f, 10f);
+                        break;
+
+                    case "file-text":       // Tugas & Catatan (Lucide file-text)
+                        using (GraphicsPath doc = new GraphicsPath())
+                        {
+                            doc.AddLines(new[] {
+                                new PointF(5.5f, 3f), new PointF(14.5f, 3f), new PointF(19f, 7.5f),
+                                new PointF(19f, 21f), new PointF(5.5f, 21f)
+                            });
+                            doc.CloseFigure();
+                            g.DrawPath(p, doc);
+                        }
+                        g.DrawLines(p, new[] { new PointF(14f, 3f), new PointF(14f, 8f), new PointF(19f, 8f) });
+                        g.DrawLine(p, 8.5f, 12.5f, 15.5f, 12.5f);
+                        g.DrawLine(p, 8.5f, 16.5f, 15.5f, 16.5f);
+                        break;
+
+                    case "activity":        // Cek Kesehatan (Lucide activity)
+                        g.DrawLines(p, new[] {
+                            new PointF(2.5f, 12f), new PointF(6.5f, 12f), new PointF(9.5f, 4.5f),
+                            new PointF(14.5f, 19.5f), new PointF(17.5f, 12f), new PointF(21.5f, 12f)
+                        });
+                        break;
+
+                    default:                // JSON Lanjutan (Lucide code-2)
+                        g.DrawLines(p, new[] { new PointF(7.5f, 8f), new PointF(3.2f, 12f), new PointF(7.5f, 16f) });
+                        g.DrawLines(p, new[] { new PointF(16.5f, 8f), new PointF(20.8f, 12f), new PointF(16.5f, 16f) });
+                        g.DrawLine(p, 13.8f, 5.5f, 10.2f, 18.5f);
+                        break;
+                }
+            }
+            g.Restore(st);
+        }
+    }
+
+    // ---------- SIDEBAR NAVIGASI FLUID DENGAN IKON LUCIDE & SLIDING INDICATOR PILL ----------
     class FluidNavList : Control
     {
         public class Entry
         {
-            public string Key, Label, Group;
+            public string Key, Label, Icon, Group;
             public Color Dot;
             public Rectangle Bounds;
         }
@@ -235,9 +380,9 @@ namespace FridaySettings
             Cursor = Cursors.Hand;
         }
 
-        public void AddEntry(string key, string label, Color dot, string group = "")
+        public void AddEntry(string key, string label, string icon, Color dot, string group = "")
         {
-            entries.Add(new Entry { Key = key, Label = label, Dot = dot, Group = group });
+            entries.Add(new Entry { Key = key, Label = label, Icon = icon, Dot = dot, Group = group });
             ComputeLayout();
         }
 
@@ -256,15 +401,15 @@ namespace FridaySettings
                 Invalidate();
                 return;
             }
-            FluidClock.Run(dt =>
-            {
-                if (IsDisposed) return false;
-                bool m1, m2;
-                pillY = FluidClock.Lerp(pillY, entries[selectedIndex].Bounds.Y, 20f, dt, out m1);
-                pillH = FluidClock.Lerp(pillH, entries[selectedIndex].Bounds.Height, 20f, dt, out m2);
-                Invalidate();
-                return m1 || m2;
-            });
+                FluidClock.Run(dt =>
+                {
+                    if (IsDisposed) return false;
+                    bool m1, m2;
+                    pillY = FluidClock.Lerp(pillY, entries[selectedIndex].Bounds.Y, 26f, dt, out m1);
+                    pillH = FluidClock.Lerp(pillH, entries[selectedIndex].Bounds.Height, 26f, dt, out m2);
+                    Invalidate();
+                    return m1 || m2;
+                });
         }
 
         protected override void OnResize(EventArgs e)
@@ -401,14 +546,13 @@ namespace FridaySettings
                     }
 
                     bool sel = (i == selectedIndex);
-                    int dotD = Theme.S(6);
-                    if (!sel)
-                    {
-                        using (SolidBrush dot = new SolidBrush(SkyTheme.Alpha(140, en.Dot)))
-                            e.Graphics.FillEllipse(dot, en.Bounds.X + Theme.S(13), en.Bounds.Y + (en.Bounds.Height - dotD) / 2, dotD, dotD);
-                    }
+                    float iconSz = Theme.S(15);
+                    float ix = en.Bounds.X + Theme.S(13);
+                    float iy = en.Bounds.Y + (en.Bounds.Height - iconSz) / 2f;
+                    Color iconCol = sel ? en.Dot : SkyTheme.Mix(Theme.Muted, en.Dot, hoverAlpha[i] * 0.55);
+                    LucideIcons.Draw(e.Graphics, en.Icon, ix, iy, iconSz, iconCol);
 
-                    Rectangle tr = new Rectangle(en.Bounds.X + Theme.S(26), en.Bounds.Y, en.Bounds.Width - Theme.S(32), en.Bounds.Height);
+                    Rectangle tr = new Rectangle(en.Bounds.X + Theme.S(36), en.Bounds.Y, en.Bounds.Width - Theme.S(42), en.Bounds.Height);
                     TextRenderer.DrawText(e.Graphics, en.Label, sel ? activeFont : normalFont, tr,
                         sel ? Theme.Text : Theme.Muted,
                         TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
@@ -417,10 +561,13 @@ namespace FridaySettings
         }
     }
 
-    // ---------- STAGE VIEWPORT DENGAN ANIMASI TRANSISI HALAMAN (SLIDE + CROSSFADE) ----------
+    // ---------- STAGE VIEWPORT DENGAN ANIMASI REVEAL 0-STUTTER (PREWARMED BITBLT + VEIL FADE) ----------
     class AnimatedPageHost : Panel
     {
-        Bitmap fromSnap, toSnap;
+        readonly Dictionary<Control, Bitmap> snapCache = new Dictionary<Control, Bitmap>();
+        readonly Queue<Control> warmQueue = new Queue<Control>();
+        readonly Timer warmTimer = new Timer { Interval = 36 };
+        Bitmap currentSnap;
         float progress = 1f;
         int slideDir = 1;
         Control activePage;
@@ -430,6 +577,91 @@ namespace FridaySettings
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             BackColor = Theme.Back;
+            warmTimer.Tick += delegate { WarmNext(); };
+        }
+
+        public void SchedulePrewarm()
+        {
+            warmQueue.Clear();
+            foreach (Control c in Controls)
+                if (c != activePage && !snapCache.ContainsKey(c))
+                    warmQueue.Enqueue(c);
+            if (warmQueue.Count > 0 && !warmTimer.Enabled)
+                warmTimer.Start();
+        }
+
+        void EnqueueRefresh(Control c)
+        {
+            if (c == null) return;
+            Bitmap old;
+            if (snapCache.TryGetValue(c, out old))
+            {
+                snapCache.Remove(c);
+                if (old != null && old != currentSnap) old.Dispose();
+            }
+            if (!warmQueue.Contains(c)) warmQueue.Enqueue(c);
+            if (!warmTimer.Enabled) warmTimer.Start();
+        }
+
+        void WarmNext()
+        {
+            if (IsDisposed || Width < 80 || Height < 80 || !Visible) { warmTimer.Stop(); return; }
+            if (FluidClock.IsBusy) return;  // jangan ganggu frame animasi yang sedang berjalan
+            while (warmQueue.Count > 0)
+            {
+                Control p = warmQueue.Dequeue();
+                if (p == null || p.IsDisposed || p == activePage || snapCache.ContainsKey(p)) continue;
+                try
+                {
+                    bool vis = p.Visible;
+                    p.Bounds = TargetPageBounds();
+                    if (p is Page) ((Page)p).FitChildren();
+                    if (!vis) p.Visible = true;
+                    CaptureOrCached(p, false);
+                    if (!vis) p.Visible = false;
+                }
+                catch { }
+                break; // cukup 1 halaman per tick agar UI tetap 100% responsif
+            }
+            if (warmQueue.Count == 0) warmTimer.Stop();
+        }
+
+        Rectangle TargetPageBounds()
+        {
+            return new Rectangle(Padding.Left, Padding.Top,
+                                 Math.Max(100, Width - Padding.Horizontal),
+                                 Math.Max(100, Height - Padding.Vertical));
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            ClearCache();   // ukuran berubah (mis. Maximize): buat ulang cache secara bertahap di idle
+            if (activePage is Page) ((Page)activePage).FitChildren();
+            if (Visible && Width >= 80 && Height >= 80) SchedulePrewarm();
+        }
+
+        void ClearCache()
+        {
+            warmQueue.Clear();
+            foreach (Bitmap b in snapCache.Values) if (b != null && b != currentSnap) b.Dispose();
+            snapCache.Clear();
+        }
+
+        Bitmap CaptureOrCached(Control page, bool allowCached)
+        {
+            Bitmap cached;
+            if (allowCached && snapCache.TryGetValue(page, out cached) && cached != null &&
+                cached.Width == Width && cached.Height == Height)
+                return cached;
+
+            page.Bounds = TargetPageBounds();
+            if (page is Page) ((Page)page).FitChildren();
+            Bitmap snap = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(snap)) g.Clear(Theme.Back);
+            page.DrawToBitmap(snap, new Rectangle(page.Left, page.Top, page.Width, page.Height));
+            snapCache[page] = snap;
+            return snap;
         }
 
         public void TransitionTo(Control next, int direction, bool animate)
@@ -444,47 +676,47 @@ namespace FridaySettings
             {
                 foreach (Control c in Controls) c.Visible = (c == next);
                 activePage = next;
+                next.Dock = DockStyle.Fill;
                 next.BringToFront();
                 Invalidate();
                 return;
             }
 
-            // Potret halaman lama & halaman baru ke bitmap, lalu animasikan slide + fade 190ms yang sangat ringan
-            DisposeSnaps();
             try
             {
-                Rectangle rect = new Rectangle(0, 0, Width, Height);
-                fromSnap = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
-                activePage.DrawToBitmap(fromSnap, rect);
+                Control leaving = activePage;
+                bool wasVisible = next.Visible;
+                if (!snapCache.ContainsKey(next))
+                {
+                    next.Bounds = TargetPageBounds();
+                    if (next is Page) ((Page)next).FitChildren();
+                    next.Visible = true;
+                }
+                currentSnap = CaptureOrCached(next, true);
+                if (!wasVisible) next.Visible = false;
 
-                next.Bounds = activePage.Bounds;
-                next.Visible = true;
-                next.PerformLayout();
-                if (next is Page) ((Page)next).FitChildren();
-
-                toSnap = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
-                next.DrawToBitmap(toSnap, rect);
-
-                // Sembunyikan kontrol asli selama ~190ms transisi supaya 0 flicker WinForms
-                activePage.Visible = false;
+                leaving.Visible = false;
                 next.Visible = false;
                 activePage = next;
                 slideDir = direction >= 0 ? 1 : -1;
                 progress = 0f;
+                Invalidate();   // gambar frame ke-1 seketika (0ms lookup bila sudah prewarmed!)
 
                 FluidClock.Run(dt =>
                 {
                     if (IsDisposed) return false;
-                    progress += dt / 0.19f;
+                    progress += dt / 0.135f;    // 135ms super ringan & tajam
                     if (progress >= 1f)
                     {
                         progress = 1f;
-                        DisposeSnaps();
+                        currentSnap = null;
                         if (activePage != null && !activePage.IsDisposed)
                         {
+                            activePage.Dock = DockStyle.Fill;
                             activePage.Visible = true;
                             activePage.BringToFront();
                         }
+                        EnqueueRefresh(leaving);
                         Invalidate();
                         return false;
                     }
@@ -494,50 +726,40 @@ namespace FridaySettings
             }
             catch
             {
-                DisposeSnaps();
+                currentSnap = null;
                 foreach (Control c in Controls) c.Visible = (c == next);
                 activePage = next;
             }
         }
 
-        void DisposeSnaps()
-        {
-            if (fromSnap != null) { fromSnap.Dispose(); fromSnap = null; }
-            if (toSnap != null) { toSnap.Dispose(); toSnap = null; }
-        }
-
         protected override void Dispose(bool disposing)
         {
-            if (disposing) DisposeSnaps();
+            if (disposing)
+            {
+                warmTimer.Dispose();
+                currentSnap = null;
+                ClearCache();
+            }
             base.Dispose(disposing);
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             e.Graphics.Clear(Theme.Back);
-            if (progress >= 1f || toSnap == null) return;
+            if (progress >= 1f || currentSnap == null) return;
 
-            // EaseOutCubic mulus untuk geser + crossfade
-            float t = 1f - (float)Math.Pow(1.0 - Math.Min(1.0, progress), 3.0);
-            float travel = Theme.S(18) * slideDir;
+            // Kurva quintic ease-out (1 - (1-t)^4) dengan BitBlt murni + veil tipis (<0.8ms/frame, bebas ColorMatrix)
+            float u = 1f - Math.Min(1f, progress);
+            float t = 1f - u * u * u * u;
+            int dy = (int)Math.Round(Theme.S(10) * (1f - t) * slideDir);
 
-            if (fromSnap != null && t < 0.75f)
+            e.Graphics.DrawImageUnscaled(currentSnap, 0, dy);
+
+            int veilAlpha = (int)Math.Round(175f * (1f - t));
+            if (veilAlpha > 2)
             {
-                float oldAlpha = Math.Max(0f, 1f - t * 1.45f);
-                DrawAlphaBitmap(e.Graphics, fromSnap, (int)(-travel * 0.45f * t), 0, oldAlpha);
-            }
-            DrawAlphaBitmap(e.Graphics, toSnap, 0, (int)(Theme.S(12) * (1f - t) * slideDir), Math.Min(1f, t * 1.15f));
-        }
-
-        static void DrawAlphaBitmap(Graphics g, Bitmap bmp, int dx, int dy, float alpha)
-        {
-            if (alpha <= 0.01f) return;
-            ColorMatrix cm = new ColorMatrix { Matrix33 = alpha };
-            using (ImageAttributes ia = new ImageAttributes())
-            {
-                ia.SetColorMatrix(cm, ColorMatrixFlag.Default, ColorAdjustType.Bitmap);
-                g.DrawImage(bmp, new Rectangle(dx, dy, bmp.Width, bmp.Height),
-                            0, 0, bmp.Width, bmp.Height, GraphicsUnit.Pixel, ia);
+                using (SolidBrush veil = new SolidBrush(Color.FromArgb(veilAlpha, Theme.Back)))
+                    e.Graphics.FillRectangle(veil, ClientRectangle);
             }
         }
     }
@@ -970,6 +1192,8 @@ namespace FridaySettings
         float lookX, lookY, hoverT;
         bool hover;
 
+        int idleTick;
+
         public MascotStageBanner()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
@@ -978,17 +1202,20 @@ namespace FridaySettings
             BackColor = Theme.Sidebar;
             Cursor = Cursors.Hand;
             clock.Start();
-            anim.Interval = 45;
+            anim.Interval = 50;
             anim.Tick += (s, e) =>
             {
-                if (!Visible || IsDisposed) return;
+                if (!Visible || IsDisposed || FluidClock.IsBusy) return;
                 Point p = PointToClient(Cursor.Position);
                 float dx = Math.Max(-1f, Math.Min(1f, (p.X - Theme.S(34)) / 140f));
                 float dy = Math.Max(-1f, Math.Min(1f, (p.Y - Height / 2f) / 110f));
-                lookX += (dx - lookX) * 0.25f;
-                lookY += (dy - lookY) * 0.25f;
-                hoverT += ((hover ? 1f : 0f) - hoverT) * 0.25f;
-                Invalidate();
+                float targetHov = hover ? 1f : 0f;
+                bool moved = Math.Abs(dx - lookX) > 0.01f || Math.Abs(dy - lookY) > 0.01f || Math.Abs(targetHov - hoverT) > 0.01f;
+                lookX += (dx - lookX) * 0.26f;
+                lookY += (dy - lookY) * 0.26f;
+                hoverT += (targetHov - hoverT) * 0.26f;
+                idleTick++;
+                if (moved || idleTick >= 4) { idleTick = 0; Invalidate(); }
             };
             anim.Start();
         }
@@ -1021,7 +1248,7 @@ namespace FridaySettings
             using (GraphicsPath cp = Theme.Round(cardR, rad))
             {
                 using (LinearGradientBrush bg = new LinearGradientBrush(cardR,
-                           Color.FromArgb(246, 255, 255, 255),
+                           Color.White,
                            SkyTheme.Mix(Color.FromArgb(236, 245, 255), SkyTheme.SkySoft, 0.25 + hoverT * 0.2), 35f))
                     e.Graphics.FillPath(bg, cp);
                 using (Pen rim = new Pen(SkyTheme.Mix(Theme.Border, Theme.BorderFocus, hoverT * 0.7), 1.0f))
@@ -1505,20 +1732,21 @@ namespace FridaySettings
         }
     }
 
-    // ---------- TOMBOL CHROME JENDELA CLEAN MINIMAL (ATAS TERANG) ----------
+    // ---------- TOMBOL CHROME JENDELA CLEAN MINIMAL (MINIMIZE / MAXIMIZE / RESTORE / CLOSE) ----------
     class WindowCtrlBtn : Control
     {
+        public string Kind;     // "min", "max", "restore", "close"
         public bool Danger;
         bool hover;
         float hovT;
 
-        public WindowCtrlBtn(string symbol, bool danger)
+        public WindowCtrlBtn(string kind, bool danger)
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Text = symbol;
+            Kind = kind;
             Danger = danger;
-            Size = new Size(Theme.S(30), Theme.S(30));
+            Size = new Size(Theme.S(32), Theme.S(30));
             Cursor = Cursors.Hand;
             BackColor = Theme.Back;
         }
@@ -1529,7 +1757,7 @@ namespace FridaySettings
             {
                 if (IsDisposed) return false;
                 bool m;
-                hovT = FluidClock.Lerp(hovT, hover ? 1f : 0f, 20f, dt, out m);
+                hovT = FluidClock.Lerp(hovT, hover ? 1f : 0f, 22f, dt, out m);
                 Invalidate();
                 return m;
             });
@@ -1545,21 +1773,46 @@ namespace FridaySettings
             RectangleF r = new RectangleF(1f, 1f, Width - 3f, Height - 3f);
             if (hovT > 0.01f)
             {
-                Color fill = Danger ? SkyTheme.Alpha((int)(235 * hovT), Theme.Bad)
-                                    : SkyTheme.Alpha((int)(210 * hovT), Theme.Surface2);
+                Color fill = Danger ? SkyTheme.Alpha((int)(240 * hovT), Theme.Bad)
+                                    : SkyTheme.Alpha((int)(220 * hovT), Theme.Surface2);
+                using (GraphicsPath bp = Theme.Round(r, Theme.S(8)))
                 using (SolidBrush b = new SolidBrush(fill))
-                    e.Graphics.FillEllipse(b, r);
+                    e.Graphics.FillPath(b, bp);
             }
             Color fg = (Danger && hovT > 0.45f) ? Color.White : Theme.Muted;
-            TextRenderer.DrawText(e.Graphics, Text, Theme.Semi(9.2f), Rectangle.Round(r), fg,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            float cx = Width / 2f, cy = Height / 2f, u = Theme.S(5);
+            using (Pen pen = new Pen(fg, 1.45f))
+            {
+                pen.StartCap = pen.EndCap = LineCap.Round;
+                if (Kind == "min")
+                {
+                    e.Graphics.DrawLine(pen, cx - u, cy, cx + u, cy);
+                }
+                else if (Kind == "max")
+                {
+                    e.Graphics.DrawRectangle(pen, cx - u + 0.5f, cy - u + 0.5f, u * 2f - 1f, u * 2f - 1f);
+                }
+                else if (Kind == "restore")
+                {
+                    float w = u * 1.55f;
+                    e.Graphics.DrawRectangle(pen, cx - u + 2.5f, cy - u, w, w);
+                    using (SolidBrush mask = new SolidBrush(hovT > 0.01f ? SkyTheme.Mix(Theme.Back, Theme.Surface2, hovT * 0.85) : Theme.Back))
+                        e.Graphics.FillRectangle(mask, cx - u, cy - u + 2.5f, w, w);
+                    e.Graphics.DrawRectangle(pen, cx - u, cy - u + 2.5f, w, w);
+                }
+                else
+                {
+                    e.Graphics.DrawLine(pen, cx - u + 0.5f, cy - u + 0.5f, cx + u - 0.5f, cy + u - 0.5f);
+                    e.Graphics.DrawLine(pen, cx + u - 0.5f, cy - u + 0.5f, cx - u + 0.5f, cy + u - 0.5f);
+                }
+            }
         }
     }
 
-    // ---------- JENDELA UTAMA FRIDAY STUDIO (TRANSLUCENT + FLUID) ----------
+    // ---------- JENDELA UTAMA FRIDAY STUDIO (SOLID OPAQUE + MAXIMIZABLE + FLUID) ----------
     class SettingsForm : Form
     {
-        const int DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWA_SYSTEMBACKDROP_TYPE = 38;
+        const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
         [DllImport("user32.dll")] static extern bool ReleaseCapture();
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, int wp, int lp);
@@ -1570,6 +1823,9 @@ namespace FridaySettings
         readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
         AnimatedPageHost pageHost;
         Panel sidebar, topbar;
+        WindowCtrlBtn maxBtn;
+        Rectangle restoreBounds;
+        bool isMaximized;
         FluidNavList navList;
         MascotStageBanner mascotBanner;
         Label status;
@@ -1616,8 +1872,8 @@ namespace FridaySettings
             MinimumSize = new Size(Math.Min(Theme.S(940), targetW), Math.Min(Theme.S(630), targetH));
 
             FormBorderStyle = FormBorderStyle.None;
-            BackColor = Theme.Back;
-            Opacity = 0.965;      // Sedikit transparan halus sehingga nuansa desktop menembus lembut
+            BackColor = Theme.Border;
+            Padding = new Padding(1);   // garis tepi 1px solid tegas + pegangan resize tepi jendela
             Font = Theme.Font(9.4f);
             DoubleBuffered = true;
             MascotAvatar.EnsureAssets(store.Root);
@@ -1633,6 +1889,7 @@ namespace FridaySettings
             base.OnShown(e);
             ApplyDwm();
             ShowPage("Personality", true);
+            pageHost.SchedulePrewarm();
             Task t1 = RefreshOllamaModelsAsync();
             Task t2 = RefreshMemoriesAsync();
         }
@@ -1643,34 +1900,65 @@ namespace FridaySettings
             base.OnFormClosed(e);
         }
 
+        public void ToggleMaximize()
+        {
+            if (!isMaximized)
+            {
+                restoreBounds = Bounds;
+                isMaximized = true;
+                Padding = new Padding(0);
+                Bounds = Screen.FromControl(this).WorkingArea;
+                if (maxBtn != null) { maxBtn.Kind = "restore"; maxBtn.Invalidate(); }
+            }
+            else
+            {
+                isMaximized = false;
+                Padding = new Padding(1);
+                if (restoreBounds.Width > 200 && restoreBounds.Height > 200)
+                    Bounds = restoreBounds;
+                if (maxBtn != null) { maxBtn.Kind = "max"; maxBtn.Invalidate(); }
+            }
+            ApplyDwm();
+            if (pages.ContainsKey(currentPageKey)) pages[currentPageKey].FitChildren();
+            Invalidate(true);
+        }
+
         void ApplyDwm()
         {
             try
             {
-                int corner = 2;     // DWMWCP_ROUND (sudut bundar native Windows 11 + bayangan DWM lembut)
-                int backdrop = 3;   // DWMSBT_TRANSIENTWINDOW (Acrylic) bila didukung
+                // 1 = DWMWCP_DONOTROUND saat maximize penuh, 2 = DWMWCP_ROUND saat normal (100% solid tanpa transparansi)
+                int corner = isMaximized ? 1 : 2;
                 DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, 4);
-                DwmSetWindowAttribute(Handle, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, 4);
             }
             catch { }
         }
 
-        // Memungkinkan resize halus dari pojok kanan bawah jendela tanpa border
+        // Memungkinkan resize dari tepi & sudut jendela saat tidak di-maximize
         protected override void WndProc(ref Message m)
         {
             base.WndProc(ref m);
-            if (m.Msg == 0x0084 && (int)m.Result == 1)  // WM_NCHITTEST == HTCLIENT
+            if (!isMaximized && m.Msg == 0x0084 && (int)m.Result == 1)  // WM_NCHITTEST == HTCLIENT
             {
-                Point p = PointToClient(new Point(m.LParam.ToInt32() & 0xFFFF, m.LParam.ToInt32() >> 16));
-                int grip = Theme.S(14);
-                if (p.X >= Width - grip && p.Y >= Height - grip) m.Result = (IntPtr)17; // HTBOTTOMRIGHT
+                Point p = PointToClient(Cursor.Position);
+                int grip = Theme.S(10);
+                bool left = p.X <= grip, right = p.X >= Width - grip;
+                bool top = p.Y <= grip, bottom = p.Y >= Height - grip;
+                if (top && left) m.Result = (IntPtr)13;
+                else if (top && right) m.Result = (IntPtr)14;
+                else if (bottom && left) m.Result = (IntPtr)16;
+                else if (bottom && right) m.Result = (IntPtr)17;
+                else if (left) m.Result = (IntPtr)10;
+                else if (right) m.Result = (IntPtr)11;
+                else if (top) m.Result = (IntPtr)12;
+                else if (bottom) m.Result = (IntPtr)15;
             }
         }
 
         void BuildChrome()
         {
-            // Sidebar kiri utuh dari atas ke bawah (gaya macOS / Linear modern, bersih & tidak terbelah banner biru berat)
-            int sideW = Theme.S(240);
+            // Sidebar kiri utuh dari atas ke bawah (100% solid opaque dengan ikon vektor Lucide)
+            int sideW = Theme.S(244);
             sidebar = new Panel
             {
                 Dock = DockStyle.Left,
@@ -1691,25 +1979,25 @@ namespace FridaySettings
             navList = new FluidNavList { Dock = DockStyle.Fill };
             var items = new[]
             {
-                new { Key = "Personality",    Label = "Personality & Gaya",   Dot = Theme.Blush, Group = "Studio AI" },
-                new { Key = "Voice",          Label = "Suara & Mikrofon",     Dot = Theme.Blue,  Group = "" },
-                new { Key = "Memory",         Label = "Memori & Fakta",       Dot = Theme.Good,  Group = "" },
-                new { Key = "General",        Label = "Identitas & Lokasi",   Dot = Theme.Sky,   Group = "Asisten" },
-                new { Key = "Listening",      Label = "Kata Panggil",         Dot = Theme.Sky,   Group = "" },
-                new { Key = "Conversation",   Label = "Model & Obrolan",      Dot = Theme.Blue,  Group = "" },
-                new { Key = "Appearance",     Label = "Tampilan & Maskot",    Dot = Theme.Warn,  Group = "" },
-                new { Key = "Behavior",       Label = "Perilaku & Fokus",     Dot = Theme.Warn,  Group = "" },
-                new { Key = "Apps & folders", Label = "Aplikasi & Pintasan",  Dot = Theme.Sky,   Group = "Ruang Kerja" },
-                new { Key = "Schedule",       Label = "Jadwal Kuliah",        Dot = Theme.Good,  Group = "" },
-                new { Key = "Data",           Label = "Tugas & Catatan",      Dot = Theme.Blush, Group = "" },
-                new { Key = "Diagnostics",    Label = "Cek Kesehatan",        Dot = Theme.Good,  Group = "Sistem" },
-                new { Key = "Advanced",       Label = "JSON Lanjutan",        Dot = Theme.Muted, Group = "" },
+                new { Key = "Personality",    Label = "Personality & Gaya",   Icon = "sparkles",  Dot = Theme.Blush, Group = "Studio AI" },
+                new { Key = "Voice",          Label = "Suara & Mikrofon",     Icon = "mic",       Dot = Theme.Blue,  Group = "" },
+                new { Key = "Memory",         Label = "Memori & Fakta",       Icon = "brain",     Dot = Theme.Good,  Group = "" },
+                new { Key = "General",        Label = "Identitas & Lokasi",   Icon = "user",      Dot = Theme.Sky,   Group = "Asisten" },
+                new { Key = "Listening",      Label = "Kata Panggil",         Icon = "waves",     Dot = Theme.Sky,   Group = "" },
+                new { Key = "Conversation",   Label = "Model & Obrolan",      Icon = "message",   Dot = Theme.Blue,  Group = "" },
+                new { Key = "Appearance",     Label = "Tampilan & Maskot",    Icon = "palette",   Dot = Theme.Warn,  Group = "" },
+                new { Key = "Behavior",       Label = "Perilaku & Fokus",     Icon = "sliders",   Dot = Theme.Warn,  Group = "" },
+                new { Key = "Apps & folders", Label = "Aplikasi & Pintasan",  Icon = "folder",    Dot = Theme.Sky,   Group = "Ruang Kerja" },
+                new { Key = "Schedule",       Label = "Jadwal Kuliah",        Icon = "calendar",  Dot = Theme.Good,  Group = "" },
+                new { Key = "Data",           Label = "Tugas & Catatan",      Icon = "file-text", Dot = Theme.Blush, Group = "" },
+                new { Key = "Diagnostics",    Label = "Cek Kesehatan",        Icon = "activity",  Dot = Theme.Good,  Group = "Sistem" },
+                new { Key = "Advanced",       Label = "JSON Lanjutan",        Icon = "code",      Dot = Theme.Muted, Group = "" },
             };
 
             foreach (var it in items)
             {
                 pageOrder.Add(it.Key);
-                navList.AddEntry(it.Key, it.Label, it.Dot, it.Group);
+                navList.AddEntry(it.Key, it.Label, it.Icon, it.Dot, it.Group);
             }
             navList.PageSelected += key => ShowPage(key, false);
 
@@ -1717,7 +2005,7 @@ namespace FridaySettings
             sidebar.Controls.Add(spacer);
             sidebar.Controls.Add(mascotBanner);
 
-            // Area kanan: Topbar drag tipis minimalis + AnimatedPageHost + Footer bersih
+            // Area kanan: Topbar drag tipis + tombol Minimize / Maximize / Close + AnimatedPageHost + Footer
             Panel rightPane = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Back };
 
             int topH = Theme.S(46);
@@ -1736,17 +2024,23 @@ namespace FridaySettings
                     Theme.Muted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             };
             topbar.MouseDown += Drag;
+            topbar.DoubleClick += delegate { ToggleMaximize(); };
 
-            WindowCtrlBtn close = new WindowCtrlBtn("✕", true);
-            WindowCtrlBtn min = new WindowCtrlBtn("—", false);
+            WindowCtrlBtn close = new WindowCtrlBtn("close", true);
+            maxBtn = new WindowCtrlBtn("max", false);
+            WindowCtrlBtn min = new WindowCtrlBtn("min", false);
             close.Click += delegate { Close(); };
+            maxBtn.Click += delegate { ToggleMaximize(); };
             min.Click += delegate { WindowState = FormWindowState.Minimized; };
             int btnY = (topH - close.Height) / 2;
             close.Location = new Point(rightPane.Width - Theme.S(44), btnY);
-            min.Location = new Point(rightPane.Width - Theme.S(80), btnY);
+            maxBtn.Location = new Point(rightPane.Width - Theme.S(80), btnY);
+            min.Location = new Point(rightPane.Width - Theme.S(116), btnY);
             close.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            maxBtn.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             min.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             topbar.Controls.Add(close);
+            topbar.Controls.Add(maxBtn);
             topbar.Controls.Add(min);
 
             int botH = Theme.S(58);
@@ -1816,7 +2110,11 @@ namespace FridaySettings
 
         void Drag(object sender, MouseEventArgs e)
         {
-            if (e.Button == MouseButtons.Left) { ReleaseCapture(); SendMessage(Handle, 0xA1, 2, 0); }
+            if (e.Button != MouseButtons.Left) return;
+            if (e.Clicks >= 2 && sender == topbar) { ToggleMaximize(); return; }
+            if (isMaximized) return;
+            ReleaseCapture();
+            SendMessage(Handle, 0xA1, 2, 0);
         }
 
         void BuildPages()

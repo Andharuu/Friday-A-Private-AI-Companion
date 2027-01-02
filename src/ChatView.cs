@@ -400,16 +400,14 @@ public partial class ClipboardOverlay
                 {
                     using (LinearGradientBrush fill = new LinearGradientBrush(
                                new RectangleF(bx - 1, by - 1, bw + 2, bh + 2),
-                               SkyTheme.Alpha(232, SkyTheme.SkyTop), SkyTheme.Alpha(238, SkyTheme.BubbleMine), 65f))
+                               SkyTheme.SkyTop, SkyTheme.BubbleMine, 65f))
                         g.FillPath(fill, bubble);
-                    using (Pen rim = new Pen(Color.FromArgb(85, 255, 255, 255), 0.95f))
-                        g.DrawPath(rim, bubble);
                 }
                 else
                 {
-                    using (SolidBrush fill = new SolidBrush(Color.FromArgb(186, 255, 255, 255)))
+                    using (SolidBrush fill = new SolidBrush(Color.White))
                         g.FillPath(fill, bubble);
-                    using (Pen rim = new Pen(SkyTheme.Alpha(135, SkyTheme.CloudBorder), 0.95f))
+                    using (Pen rim = new Pen(SkyTheme.CloudBorder, 1.0f))
                         g.DrawPath(rim, bubble);
                 }
             }
@@ -417,14 +415,14 @@ public partial class ClipboardOverlay
 
         void DrawVoiceStage(Graphics g, float sx, float sy, float sw, float sh, double t, Font smallBold)
         {
-            // Kapsul kaca semi-transparan panggung suara di bagian bawah kartu
+            // Kapsul solid bersih panggung suara di bagian bawah kartu
             float px = sx + 12f, py = sy + 6f, pw = sw - 24f, ph = sh - 16f;
             using (GraphicsPath stage = SkyTheme.Round(px, py, pw, ph, 18f))
             {
-                using (SolidBrush bg = new SolidBrush(Color.FromArgb(174, 255, 255, 255)))
+                using (SolidBrush bg = new SolidBrush(Color.White))
                     g.FillPath(bg, stage);
-                using (Pen border = new Pen(micOpen ? SkyTheme.Alpha(190, SkyTheme.SkyTop) : SkyTheme.Alpha(135, SkyTheme.CloudBorder),
-                                            micOpen ? 1.3f : 0.95f))
+                using (Pen border = new Pen(micOpen ? SkyTheme.SkyTop : SkyTheme.CloudBorder,
+                                            micOpen ? 1.4f : 1.0f))
                     g.DrawPath(border, stage);
             }
 
